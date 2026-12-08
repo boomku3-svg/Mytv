@@ -1,0 +1,449 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SettingsRemote
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.model.SurfaceMode
+import com.example.tv.TvLauncherActivity
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DebloatScreen
+import com.example.ui.screens.RemoteScreen
+import com.example.ui.screens.SetupGuideScreen
+import com.example.ui.screens.ThemeAndLauncherScreen
+import com.example.ui.screens.ToolsScreen
+import com.example.ui.theme.LocalMyTvColors
+import com.example.ui.theme.MyTvTheme
+import com.example.viewmodel.ConnectionStatus
+import com.example.viewmodel.MainViewModel
+
+private const val ROUTE_DASHBOARD = "dashboard"
+private const val ROUTE_DEBLOAT = "debloat"
+private const val ROUTE_REMOTE = "remote"
+private const val ROUTE_TOOLS = "tools"
+private const val ROUTE_THEMES = "themes"
+private const val ROUTE_SETUP_GUIDE = "setup_guide"
+
+private data class TopTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+private val TOP_TABS = listOf(
+    TopTab(ROUTE_DASHBOARD, "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+    TopTab(ROUTE_DEBLOAT, "Debloat", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
+    TopTab(ROUTE_REMOTE, "Remote", Icons.Filled.SettingsRemote, Icons.Outlined.SettingsRemote),
+    TopTab(ROUTE_TOOLS, "Tools", Icons.Filled.Build, Icons.Outlined.Build),
+    TopTab(ROUTE_THEMES, "Themes", Icons.Filled.Palette, Icons.Outlined.Palette)
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        setContent {
+            val viewModel: MainViewModel = viewModel()
+            val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+
+            SideEffect {
+                val useLightBars = themeConfig.surfaceMode == SurfaceMode.DAYLIGHT
+                enableEdgeToEdge(
+                    statusBarStyle = if (useLightBars) {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (useLightBars) {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+
+            MyTvTheme(
+                accent = themeConfig.accent,
+                surfaceMode = themeConfig.surfaceMode
+            ) {
+                MyTvControllerShell(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MyTvControllerShell(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_DASHBOARD
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+    val savedTvs by viewModel.savedTvs.collectAsStateWithLifecycle()
+    val snapshots by viewModel.restoreSnapshots.collectAsStateWithLifecycle()
+    val pendingTasks by viewModel.pendingRestoreTasks.collectAsStateWithLifecycle()
+    val extended = LocalMyTvColors.current
+
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun launchTvMode() {
+        context.startActivity(Intent(context, TvLauncherActivity::class.java))
+    }
+
+    val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        if (isFullScreenRoute) {
+            SetupGuideScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onJumpToScan = {
+                    navController.popBackStack()
+                    navigateToTab(ROUTE_DASHBOARD)
+                    viewModel.startDiscovery()
+                },
+                onJumpToLauncherPush = {
+                    navController.popBackStack()
+                    navigateToTab(ROUTE_THEMES)
+                }
+            )
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val connected = uiState.connectionStatus == ConnectionStatus.CONNECTED
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(
+                                            if (connected) extended.success.copy(alpha = 0.16f)
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (connected) extended.success
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                        )
+                                        Text(
+                                            text = if (connected) uiState.connectedTvIp else "Offline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { navController.navigate(ROUTE_SETUP_GUIDE) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("topbar_setup_guide_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HelpOutline,
+                                    contentDescription = stringResource(R.string.cd_setup_guide)
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        )
+                    )
+                },
+                bottomBar = {
+                    if (!useNavRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            TOP_TABS.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useNavRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            TOP_TABS.forEach { tab ->
+                                val selected = currentRoute == tab.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    modifier = Modifier.testTag("rail_tab_${tab.route}")
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Dismissible Status Banner
+                        AnimatedVisibility(visible = !uiState.statusBanner.isNullOrBlank()) {
+                            Surface(
+                                color = if (uiState.isStatusError) {
+                                    extended.danger.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (uiState.isStatusError) extended.danger.copy(alpha = 0.6f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .widthIn(max = 760.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = uiState.statusBanner.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    IconButton(
+                                        onClick = { viewModel.dismissBanner() },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Dismiss notification",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 760.dp)
+                        ) {
+                            NavHost(
+                                navController = navController,
+                                startDestination = ROUTE_DASHBOARD
+                            ) {
+                                composable(ROUTE_DASHBOARD) {
+                                    DashboardScreen(
+                                        uiState = uiState,
+                                        savedTvs = savedTvs,
+                                        onStartScan = viewModel::startDiscovery,
+                                        onStopScan = viewModel::stopDiscovery,
+                                        onConnectTv = { ip, port, name ->
+                                            viewModel.connectToTv(ip, port, name)
+                                        },
+                                        onDisconnectTv = viewModel::disconnectTv,
+                                        onRemoveSavedTv = viewModel::removeSavedTv,
+                                        onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) },
+                                        onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
+                                        onLaunchTvPreview = ::launchTvMode,
+                                        onClearLogs = viewModel::clearLogs
+                                    )
+                                }
+                                composable(ROUTE_DEBLOAT) {
+                                    DebloatScreen(
+                                        uiState = uiState,
+                                        snapshots = snapshots,
+                                        pendingTasks = pendingTasks,
+                                        onSelectBrand = viewModel::selectBrand,
+                                        onToggleCategory = viewModel::toggleCategory,
+                                        onToggleRule = viewModel::toggleRulePackage,
+                                        onRunOptimize = viewModel::requestSafeOptimization,
+                                        onDismissWifiTrap = viewModel::dismissWifiTrapWarning,
+                                        onConfirmSkipWifiTrap = viewModel::confirmOptimizeSkippingWifiTrap,
+                                        onConfirmIncludeWifiTrap = viewModel::confirmOptimizeIncludingWifiTrap,
+                                        onRunOtaAudit = viewModel::runPostUpdateAudit,
+                                        onUndoRestore = viewModel::undoEverythingRestore,
+                                        onDisableUsbDebugging = viewModel::disableAdbDebuggingForUsbPower
+                                    )
+                                }
+                                composable(ROUTE_REMOTE) {
+                                    RemoteScreen(
+                                        uiState = uiState,
+                                        onSendKey = viewModel::sendRemoteKey,
+                                        onSendText = viewModel::sendTextToTv,
+                                        onToggleTouchpadMode = viewModel::toggleTouchpadMode
+                                    )
+                                }
+                                composable(ROUTE_TOOLS) {
+                                    ToolsScreen(
+                                        uiState = uiState,
+                                        onPushFile = viewModel::pushFileToTv,
+                                        onInstallRemoteApk = viewModel::installRemoteApk,
+                                        onRefreshApps = viewModel::refreshTvApps,
+                                        onLaunchApp = viewModel::launchTvApp,
+                                        onForceStopApp = viewModel::forceStopTvApp,
+                                        onToggleAppEnabled = viewModel::toggleTvAppEnabled
+                                    )
+                                }
+                                composable(ROUTE_THEMES) {
+                                    ThemeAndLauncherScreen(
+                                        uiState = uiState,
+                                        config = themeConfig,
+                                        onSelectAccent = viewModel::setAccent,
+                                        onSelectSurfaceMode = viewModel::setSurfaceMode,
+                                        onSelectLauncherStyle = viewModel::setTvLauncherStyle,
+                                        onSelectWallpaperPreset = viewModel::setWallpaperPreset,
+                                        onDockCountChange = viewModel::setDockCount,
+                                        onSelectBootTarget = viewModel::setBootTarget,
+                                        onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
+                                        onSyncConfigNow = viewModel::syncThemeConfigNow,
+                                        onPreviewTvLauncher = ::launchTvMode
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
