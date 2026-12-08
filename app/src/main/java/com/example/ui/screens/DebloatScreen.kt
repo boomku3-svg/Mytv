@@ -75,7 +75,10 @@ import com.example.data.model.DebloatCategory
 import com.example.data.model.DebloatPackageRule
 import com.example.data.model.RiskLevel
 import com.example.data.model.TvBrand
+import com.example.ui.components.BoostScorecardCard
 import com.example.ui.components.CartoonPopCard
+import com.example.ui.components.UndoAndBoostHistoryCard
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalMyTvColors
 import com.example.viewmodel.MainUiState
 import java.text.SimpleDateFormat
@@ -92,6 +95,8 @@ fun DebloatScreen(
     onToggleCategory: (DebloatCategory, Boolean) -> Unit,
     onToggleRule: (DebloatPackageRule) -> Unit,
     onRunOptimize: () -> Unit,
+    onRunQuickBoost: () -> Unit,
+    onRestoreAnimations: () -> Unit,
     onDismissWifiTrap: () -> Unit,
     onConfirmSkipWifiTrap: () -> Unit,
     onConfirmIncludeWifiTrap: () -> Unit,
@@ -113,12 +118,14 @@ fun DebloatScreen(
     onSetBgProcessLimit: (Int) -> Unit
 ) {
     val extended = LocalMyTvColors.current
+    val strings = LocalAppStrings.current
     val brandRules = remember(uiState.selectedBrand) { DebloatCatalog.rulesForBrand(uiState.selectedBrand) }
     val selectedRules = remember(brandRules, uiState.enabledRulePackages) {
         brandRules.filter { it.packageName in uiState.enabledRulePackages }
     }
     val estRamMb = remember(selectedRules) { selectedRules.sumOf { it.estimatedRamMb } }
     var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var cleanSegment by rememberSaveable { mutableStateOf("Suggested") } // Suggested | Off | All
     var showProTuners by rememberSaveable { mutableStateOf(false) }
     var appsOnlyChecked by rememberSaveable { mutableStateOf(false) }
 
@@ -155,6 +162,17 @@ fun DebloatScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Measured Before -> After TV Boost Scorecard (TVCleanzer style)
+        item {
+            BoostScorecardCard(
+                latestBoost = uiState.latestBoostSession,
+                telemetry = uiState.telemetry,
+                isBusy = uiState.isBusy,
+                onRunQuickBoost = onRunQuickBoost,
+                onRestoreAnimations = onRestoreAnimations
+            )
+        }
+
         // 1. Celebratory Mascot Scorecard after cleaning
         uiState.lastDebloatSummary?.let { summary ->
             item {
@@ -246,7 +264,7 @@ fun DebloatScreen(
                     ) {
                         Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Make it clean", fontWeight = FontWeight.ExtraBold)
+                        Text(strings.makeItClean, fontWeight = FontWeight.ExtraBold)
                     }
                     FilledTonalButton(
                         onClick = onRunOtaAudit,
@@ -255,7 +273,7 @@ fun DebloatScreen(
                     ) {
                         Icon(Icons.Filled.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Check TV")
+                        Text(strings.checkTv)
                     }
                 }
             }
@@ -399,9 +417,37 @@ fun DebloatScreen(
             }
         }
 
-        // 5. Risk-Coded Debloat Categories
+        // 4.5 ClearTV-Style Segmented Clean Filter (Suggested | Off | All)
+        item {
+            val disabledSet = remember(uiState.installedTvApps) {
+                uiState.installedTvApps.filter { !it.isEnabled }.map { it.packageName }.toSet()
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("Suggested", "Off (${disabledSet.size})", "All").forEach { seg ->
+                    val segKey = seg.substringBefore(" ")
+                    FilterChip(
+                        selected = cleanSegment == segKey,
+                        onClick = { cleanSegment = segKey },
+                        label = { Text(seg, maxLines = 1, fontWeight = if (cleanSegment == segKey) FontWeight.ExtraBold else FontWeight.Medium) },
+                        modifier = Modifier.weight(1f).testTag("clean_segment_${segKey.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        // 5. Risk-Coded Debloat Categories (Filtered by Suggested | Off | All)
         items(DebloatCategory.entries, key = { it.id }) { category ->
-            val rules = brandRules.filter { it.category == category }
+            val disabledSet = remember(uiState.installedTvApps) {
+                uiState.installedTvApps.filter { !it.isEnabled }.map { it.packageName }.toSet()
+            }
+            val rules = remember(brandRules, category, cleanSegment, disabledSet) {
+                val base = brandRules.filter { it.category == category }
+                when (cleanSegment) {
+                    "Suggested" -> base.filter { it.category.defaultEnabled || it.riskLevel == RiskLevel.SAFE_GREEN }
+                    "Off" -> base.filter { it.packageName in disabledSet }
+                    else -> base
+                }
+            }
             if (rules.isNotEmpty()) {
                 val selectedCount = rules.count { it.packageName in uiState.enabledRulePackages }
                 val isExpanded = expandedCategory == category.id
@@ -482,30 +528,15 @@ fun DebloatScreen(
             }
         }
 
-        // 7. One-Tap Restore Snapshots & USB Power Guard
-        if (snapshots.isNotEmpty() || pendingTasks.isNotEmpty()) {
+        // 7. History, One-Tap Undo Everything & Restore Animations
+        if (snapshots.isNotEmpty() || uiState.boostHistory.isNotEmpty() || pendingTasks.isNotEmpty()) {
             item {
-                val fmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.US) }
-                CartoonPopCard {
-                    Text("One-Tap Full Restore Points (${snapshots.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    snapshots.take(4).forEach { snap ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Backup #${snap.id} • ${snap.tvName}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(fmt.format(Date(snap.createdAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            OutlinedButton(onClick = { onUndoRestore(snap) }) {
-                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Undo All")
-                            }
-                        }
-                    }
-                }
+                UndoAndBoostHistoryCard(
+                    snapshots = snapshots,
+                    boostHistory = uiState.boostHistory,
+                    onUndoRestore = onUndoRestore,
+                    onRestoreAnimations = onRestoreAnimations
+                )
             }
         }
 

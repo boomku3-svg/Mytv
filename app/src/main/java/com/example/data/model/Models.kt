@@ -212,18 +212,52 @@ enum class RemoteButtonSlot(
     TV_GUIDE(172, "Live Guide Key", "TV Guide / EPG hardware key")
 }
 
+enum class TvAppSortOrder(val id: String, val label: String) {
+    PINNED("pinned", "Pinned First"),
+    AZ("az", "A to Z"),
+    STREAMING_FIRST("streaming", "Streaming First");
+
+    companion object {
+        fun fromId(id: String): TvAppSortOrder = entries.firstOrNull { it.id == id } ?: PINNED
+    }
+}
+
+@Immutable
+data class BoostSessionRecord(
+    val id: Long,
+    val timestamp: String,
+    val tvName: String,
+    val beforeFreeRamMb: Int,
+    val afterFreeRamMb: Int,
+    val totalRamMb: Int,
+    val disabledCount: Int,
+    val cacheTrimmed: Boolean,
+    val animationScale: Float
+) {
+    val freedRamMb: Int get() = (afterFreeRamMb - beforeFreeRamMb).coerceAtLeast(0)
+}
+
 @Immutable
 data class ThemeAndLauncherConfig(
-    val themeId: String = "aurora_emerald",
+    val themeId: String = "obsidian_gold",
     val surfaceMode: SurfaceMode = SurfaceMode.OLED_MIDNIGHT,
     val cartoonUiEnabled: Boolean = false,
     val tvLauncherStyle: TvLauncherStyle = TvLauncherStyle.APPLE_TV_HERO,
+    val launcherLookId: String = "apple_tv_hero",
+    val appLanguage: String = "en",
     val wallpaperId: String = "aurora_horizon",
     val customWallpaperPath: String = "",
     val dockCount: Int = 6,
     val pinnedPackages: List<String> = emptyList(),
     val hiddenPackages: List<String> = emptyList(),
     val lockedPackages: List<String> = emptyList(),
+    val appRenames: Map<String, String> = emptyMap(),
+    val appSortOrder: TvAppSortOrder = TvAppSortOrder.PINNED,
+    val showClockOnTv: Boolean = true,
+    val showWeatherOnTv: Boolean = true,
+    val showRamOnTv: Boolean = true,
+    val showHdmiStripOnTv: Boolean = true,
+    val photoAlbumCount: Int = 0,
     val bootTarget: BootTarget = BootTarget.MY_TV_HOME,
     val autoConnectEnabled: Boolean = true,
     val autoMaintainOnConnect: Boolean = false,

@@ -81,10 +81,12 @@ import com.example.data.model.ThemeAndLauncherConfig
 import com.example.ui.components.CartoonPopCard
 import com.example.ui.components.GuidedThreeStepStepper
 import com.example.ui.components.LiveTvMirrorCard
+import com.example.ui.components.QuickLaunchTvAppsStrip
 import com.example.ui.components.SmartWifiGuardCard
 import com.example.ui.components.VisualTvOnboardingCard
 import com.example.ui.components.WirelessPairingDialog
 import com.example.ui.components.rememberFloatOffsetDp
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMyTvColors
 import com.example.viewmodel.ConnectionStatus
@@ -117,10 +119,12 @@ fun DashboardScreen(
     onOpenThemeStudio: () -> Unit,
     onRunQuickOtaAudit: () -> Unit,
     onLaunchTvPreview: () -> Unit,
+    onLaunchTvApp: (String) -> Unit,
     onClearLogs: () -> Unit
 ) {
     val context = LocalContext.current
     val extended = LocalMyTvColors.current
+    val strings = LocalAppStrings.current
     var manualIp by rememberSaveable { mutableStateOf("") }
     var manualPort by rememberSaveable { mutableStateOf("5555") }
     var showTerminalLogs by rememberSaveable { mutableStateOf(false) }
@@ -187,6 +191,14 @@ fun DashboardScreen(
                     onRefreshNow = onRefreshLiveMirror,
                     onTapScreen = onLiveMirrorTap,
                     onSendKey = onSendRemoteKey
+                )
+            }
+            item {
+                QuickLaunchTvAppsStrip(
+                    title = strings.appsOnYourTv,
+                    installedApps = uiState.installedTvApps,
+                    appRenames = config.appRenames,
+                    onLaunchApp = onLaunchTvApp
                 )
             }
         }
@@ -279,11 +291,11 @@ fun DashboardScreen(
                         if (uiState.isScanning) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             Spacer(Modifier.width(6.dp))
-                            Text("Scanning...")
+                            Text(strings.scanning)
                         } else {
                             Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Auto-Scan TV")
+                            Text(strings.autoScanTv)
                         }
                     }
                     if (isConnected) {
@@ -291,9 +303,9 @@ fun DashboardScreen(
                             onClick = onDisconnectTv,
                             modifier = Modifier.testTag("disconnect_tv_button")
                         ) {
-                            Icon(Icons.Filled.LinkOff, contentDescription = "Disconnect TV", modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.LinkOff, contentDescription = strings.disconnect, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Disconnect")
+                            Text(strings.disconnect)
                         }
                     } else {
                         FilledTonalButton(
@@ -302,7 +314,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("6-Digit Pair")
+                            Text(strings.pairCode)
                         }
                     }
                 }
@@ -345,7 +357,7 @@ fun DashboardScreen(
         // 5. TidyTV-style 2x3 Quick Action Hub
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Quick Control Hub", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                Text(strings.quickControlHub, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     QuickHubTile(
                         title = "Tidy Up",
@@ -374,8 +386,8 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     QuickHubTile(
-                        title = "Home Screen",
-                        subtitle = "54 Themes + AI",
+                        title = "29 Launchers",
+                        subtitle = "Apple TV & More",
                         icon = Icons.Filled.Palette,
                         accent = extended.glowStart,
                         modifier = Modifier.weight(1f).testTag("hub_home_screen"),

@@ -3,14 +3,14 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // OLED Midnight Base Surfaces
-val OledBackground = Color(0xFF05070B)
-val OledSurface = Color(0xFF0D121B)
-val OledSurfaceElevated = Color(0xFF151D2B)
-val OledSurfaceHighest = Color(0xFF1D2738)
-val OledOutline = Color(0xFF28354B)
-val OledOutlineSubtle = Color(0xFF1A2333)
-val OledTextPrimary = Color(0xFFF3F6FC)
-val OledTextSecondary = Color(0xFF97A6BD)
+val OledBackground = Color(0xFF080A0F)
+val OledSurface = Color(0xFF131722)
+val OledSurfaceElevated = Color(0xFF1A202E)
+val OledSurfaceHighest = Color(0xFF232B3D)
+val OledOutline = Color(0xFF2A3449)
+val OledOutlineSubtle = Color(0xFF1B2232)
+val OledTextPrimary = Color(0xFFF5F7FB)
+val OledTextSecondary = Color(0xFF9AA6BA)
 
 // Clean Daylight Base Surfaces
 val DaylightBackground = Color(0xFFF4F7FC)

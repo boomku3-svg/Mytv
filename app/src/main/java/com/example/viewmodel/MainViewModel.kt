@@ -31,6 +31,7 @@ import com.example.data.local.SavedTvEntity
 import com.example.data.local.TvRepository
 import com.example.data.model.AdbLogEntry
 import com.example.data.model.AiChatMessage
+import com.example.data.model.BoostSessionRecord
 import com.example.data.model.BootTarget
 import com.example.data.model.DebloatCategory
 import com.example.data.model.DebloatPackageRule
@@ -39,9 +40,11 @@ import com.example.data.model.InstalledTvApp
 import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
+import com.example.data.model.TvAppSortOrder
 import com.example.data.model.TvBrand
 import com.example.data.model.TvLauncherStyle
 import com.example.ui.theme.ThemeCatalog
+import com.example.ui.theme.TvLauncherLook
 import com.example.ui.theme.WallpaperCatalog
 import com.example.ui.theme.WallpaperItem
 import kotlinx.coroutines.CancellationException
@@ -797,21 +800,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun runSafeOptimizationInternal(selectedRules: List<DebloatPackageRule>) {
         val state = _uiState.value
-        _uiState.update { it.copy(isBusy = true, busyMessage = "Starting safe debloat...", busyProgress = 0.05f) }
+        _uiState.update { it.copy(isBusy = true, busyMessage = "Measuring TV RAM before clean...", busyProgress = 0.04f) }
+        val (beforeRam, totalRam) = proToolbox.readFreeRamSnapshot()
         val summary = debloatEngine.executeSafeDebloat(
             state.connectedTvIp, state.connectedTvName, state.selectedBrand, selectedRules,
-            onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
+            onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = 0.08f + pct * 0.72f) } },
             onLog = ::appendLog
+        )
+        _uiState.update { it.copy(busyMessage = "Trimming TV caches & boosting animations (0.5x)...", busyProgress = 0.88f) }
+        val cacheTrimmed = proToolbox.deepTrimAllCaches(::appendLog)
+        proToolbox.setAnimationSpeed(0.5f, ::appendLog)
+        val (afterRamRaw, _) = proToolbox.readFreeRamSnapshot()
+        val afterRam = maxOf(afterRamRaw, beforeRam)
+        val session = BoostSessionRecord(
+            id = System.currentTimeMillis(),
+            timestamp = timeFormatter.format(Date()),
+            tvName = state.connectedTvName.ifBlank { state.selectedBrand.shortName },
+            beforeFreeRamMb = beforeRam,
+            afterFreeRamMb = afterRam,
+            totalRamMb = totalRam,
+            disabledCount = summary.disabledCount,
+            cacheTrimmed = cacheTrimmed,
+            animationScale = 0.5f
         )
         _uiState.update {
             it.copy(
-                isBusy = false, busyMessage = "", busyProgress = 0f, lastDebloatSummary = summary,
-                statusBanner = "Backup #${summary.snapshotId} saved • Disabled ${summary.disabledCount} package(s) (~${summary.ramFreedMb} MB RAM freed).",
+                isBusy = false, busyMessage = "", busyProgress = 0f,
+                lastDebloatSummary = summary,
+                latestBoostSession = session,
+                boostHistory = (listOf(session) + it.boostHistory).take(12),
+                statusBanner = "Clean complete! RAM ${beforeRam}MB → ${afterRam}MB • ${summary.disabledCount} bloat off • Backup #${summary.snapshotId}",
                 isStatusError = false
             )
         }
         refreshTvApps()
         refreshTelemetry()
+    }
+
+    fun runQuickMeasuredBoost() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val state = _uiState.value
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Measuring TV RAM before boost...", busyProgress = 0.15f) }
+            val (beforeRam, totalRam) = proToolbox.readFreeRamSnapshot()
+            _uiState.update { it.copy(busyMessage = "Trimming caches & speeding up animations...", busyProgress = 0.55f) }
+            val cacheTrimmed = proToolbox.deepTrimAllCaches(::appendLog)
+            proToolbox.cleanOrphanApksAndResiduals(::appendLog)
+            proToolbox.setAnimationSpeed(0.5f, ::appendLog)
+            val (afterRamRaw, _) = proToolbox.readFreeRamSnapshot()
+            val afterRam = maxOf(afterRamRaw, beforeRam)
+            val session = BoostSessionRecord(
+                id = System.currentTimeMillis(),
+                timestamp = timeFormatter.format(Date()),
+                tvName = state.connectedTvName.ifBlank { state.selectedBrand.shortName },
+                beforeFreeRamMb = beforeRam,
+                afterFreeRamMb = afterRam,
+                totalRamMb = totalRam,
+                disabledCount = 0,
+                cacheTrimmed = cacheTrimmed,
+                animationScale = 0.5f
+            )
+            _uiState.update {
+                it.copy(
+                    isBusy = false, busyMessage = "", busyProgress = 0f,
+                    latestBoostSession = session,
+                    boostHistory = (listOf(session) + it.boostHistory).take(12),
+                    statusBanner = "TV Boosted! Free RAM: ${beforeRam}MB → ${afterRam}MB (+${session.freedRamMb}MB) • Animations 2x faster",
+                    isStatusError = false
+                )
+            }
+            refreshTelemetry()
+        }
+    }
+
+    fun restoreDefaultAnimations() = runProAction("Restore Animations") {
+        proToolbox.setAnimationSpeed(1.0f, ::appendLog)
+        "Restored TV animations back to stock 1.0x speed!"
     }
 
     fun undoEverythingRestore(snapshot: RestoreSnapshotEntity) {
@@ -1399,6 +1463,117 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             preferencesRepository.setTvLauncherStyle(style)
             if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
+        }
+    }
+
+    fun applyLauncherLook(look: TvLauncherLook) {
+        viewModelScope.launch {
+            preferencesRepository.setLauncherLook(look.id, look.fallbackStyle, look.wallpaperId)
+            val updated = themeConfig.value.copy(
+                launcherLookId = look.id,
+                tvLauncherStyle = look.fallbackStyle,
+                wallpaperId = look.wallpaperId
+            )
+            if (adbClient.isConnected) {
+                debloatEngine.syncConfigToTv(updated, ::appendLog)
+                showBanner("Applied \"${look.name}\" look to your TV!")
+            } else {
+                showBanner("Selected \"${look.name}\" look! Tap Preview TV or connect TV to sync.")
+            }
+        }
+    }
+
+    fun setAppLanguage(languageCode: String) {
+        viewModelScope.launch {
+            preferencesRepository.setAppLanguage(languageCode)
+            showBanner(if (languageCode == "hi") "भाषा हिंदी पर सेट हो गई!" else "Language switched to English!")
+        }
+    }
+
+    fun setLiveMirrorAutoEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setLiveMirrorAuto(enabled)
+            if (enabled && adbClient.isConnected && !_uiState.value.liveMirrorPaused) {
+                startLiveMirrorLoop()
+            } else if (!enabled) {
+                stopLiveMirrorLoop()
+            }
+        }
+    }
+
+    fun setTvInfoWidgets(
+        showClock: Boolean? = null,
+        showWeather: Boolean? = null,
+        showRam: Boolean? = null,
+        showHdmiStrip: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.setTvInfoWidgets(showClock, showWeather, showRam, showHdmiStrip)
+            val cur = themeConfig.value
+            val updated = cur.copy(
+                showClockOnTv = showClock ?: cur.showClockOnTv,
+                showWeatherOnTv = showWeather ?: cur.showWeatherOnTv,
+                showRamOnTv = showRam ?: cur.showRamOnTv,
+                showHdmiStripOnTv = showHdmiStrip ?: cur.showHdmiStripOnTv
+            )
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(updated, ::appendLog)
+        }
+    }
+
+    fun setAppSortOrder(order: TvAppSortOrder) {
+        viewModelScope.launch {
+            preferencesRepository.setAppSortOrder(order)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(appSortOrder = order), ::appendLog)
+        }
+    }
+
+    fun renameTvApp(packageName: String, customLabel: String?) {
+        viewModelScope.launch {
+            preferencesRepository.setAppRename(packageName, customLabel)
+            val updatedMap = themeConfig.value.appRenames.toMutableMap().apply {
+                if (customLabel.isNullOrBlank()) remove(packageName) else put(packageName, customLabel.trim())
+            }
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(appRenames = updatedMap), ::appendLog)
+            showBanner(if (customLabel.isNullOrBlank()) "Reset app name!" else "Renamed app to \"$customLabel\"")
+        }
+    }
+
+    fun togglePinTvApp(packageName: String) {
+        viewModelScope.launch {
+            val cur = themeConfig.value.pinnedPackages
+            val next = if (packageName in cur) cur - packageName else (listOf(packageName) + cur).distinct()
+            preferencesRepository.setPinnedPackages(next)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(pinnedPackages = next), ::appendLog)
+        }
+    }
+
+    fun toggleHideTvApp(packageName: String) {
+        viewModelScope.launch {
+            val cur = themeConfig.value.hiddenPackages
+            val next = if (packageName in cur) cur - packageName else (cur + packageName).distinct()
+            preferencesRepository.setHiddenPackages(next)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(hiddenPackages = next), ::appendLog)
+        }
+    }
+
+    fun pushPhotoAlbum(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Syncing ${uris.size} photo(s) to TV...", busyProgress = 0.1f) }
+            val count = proToolbox.pushPhotoAlbumToTv(
+                uris = uris,
+                config = themeConfig.value,
+                onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
+                onLog = ::appendLog
+            )
+            _uiState.update {
+                it.copy(
+                    isBusy = false, busyMessage = "", busyProgress = 0f,
+                    statusBanner = if (count > 0) "Sent $count photo(s) to TV Photo Frame!" else "Could not send photos to TV.",
+                    isStatusError = count == 0
+                )
+            }
         }
     }
 

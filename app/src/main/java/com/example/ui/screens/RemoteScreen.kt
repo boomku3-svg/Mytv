@@ -83,9 +83,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.Surface
 import com.example.adb.AdbKeyEvents
 import com.example.ui.components.CartoonPopCard
 import com.example.ui.components.LiveTvMirrorCard
+import com.example.ui.components.QuickLaunchTvAppsStrip
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalMyTvColors
 import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
@@ -106,9 +112,13 @@ fun RemoteScreen(
     onKillForegroundApp: () -> Unit,
     onCaptureScreenshot: () -> Unit,
     onDismissScreenshot: () -> Unit,
-    onSendWakeOnLan: (String) -> Unit
+    onSendWakeOnLan: (String) -> Unit,
+    onLaunchTvApp: (String) -> Unit,
+    onPickTv: () -> Unit,
+    appRenames: Map<String, String> = emptyMap()
 ) {
     val extended = LocalMyTvColors.current
+    val strings = LocalAppStrings.current
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
 
@@ -181,7 +191,7 @@ fun RemoteScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Live Auto-Refreshing TV Screen View right above the Remote!
+        // Live Auto-Refreshing TV Screen View or ClearTV-style "Pick a TV" card
         if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
             item {
                 LiveTvMirrorCard(
@@ -196,6 +206,27 @@ fun RemoteScreen(
                     onSendKey = onSendKey
                 )
             }
+        } else {
+            item {
+                CartoonPopCard(borderColor = extended.glowStart.copy(alpha = 0.6f)) {
+                    Text(strings.noTvConnected, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    Text("Pick a TV on Wi-Fi to control it with the glowing remote & live mirror.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = onPickTv, modifier = Modifier.testTag("remote_pick_tv_button")) {
+                        Text(strings.pickATv, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+
+        // 1-Tap Visual TV App Launcher Strip right inside Remote!
+        item {
+            QuickLaunchTvAppsStrip(
+                title = strings.appsOnYourTv,
+                installedApps = uiState.installedTvApps,
+                appRenames = appRenames,
+                onLaunchApp = onLaunchTvApp
+            )
         }
 
         // Top Utility Bar
@@ -266,46 +297,74 @@ fun RemoteScreen(
             CartoonPopCard(borderColor = extended.glowStart) {
                 when (uiState.remoteInputMode) {
                     RemoteInputMode.DPAD -> {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        // Sleek Circular Glowing Remote Ring (TVCleanzer / ClearTV style)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            FilledTonalIconButton(
-                                onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP") },
-                                modifier = Modifier.size(58.dp).testTag("dpad_up")
-                            ) {
-                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", modifier = Modifier.size(34.dp))
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(236.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.radialGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                                Color(0xFF0A0D15)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.6.dp,
+                                        brush = Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), Color.White.copy(alpha = 0.12f))),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
                                 FilledTonalIconButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP") },
+                                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp).size(56.dp).testTag("dpad_up")
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", modifier = Modifier.size(34.dp))
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN") },
+                                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).size(56.dp).testTag("dpad_down")
+                                ) {
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", modifier = Modifier.size(34.dp))
+                                }
+                                FilledTonalIconButton(
                                     onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT") },
-                                    modifier = Modifier.size(58.dp).testTag("dpad_left")
+                                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(56.dp).testTag("dpad_left")
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", modifier = Modifier.size(34.dp))
                                 }
-                                Button(
-                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") },
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(76.dp).testTag("dpad_ok")
-                                ) {
-                                    Text("OK", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                                }
                                 FilledTonalIconButton(
                                     onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT") },
-                                    modifier = Modifier.size(58.dp).testTag("dpad_right")
+                                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(56.dp).testTag("dpad_right")
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", modifier = Modifier.size(34.dp))
                                 }
-                            }
-                            FilledTonalIconButton(
-                                onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN") },
-                                modifier = Modifier.size(58.dp).testTag("dpad_down")
-                            ) {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", modifier = Modifier.size(34.dp))
+                                Surface(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    border = BorderStroke(2.5.dp, Color.White.copy(alpha = 0.35f)),
+                                    shadowElevation = 10.dp,
+                                    modifier = Modifier.size(84.dp).testTag("dpad_ok")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            "OK",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

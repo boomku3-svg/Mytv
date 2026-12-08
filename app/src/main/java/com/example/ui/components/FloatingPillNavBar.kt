@@ -1,0 +1,309 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.data.local.SavedTvEntity
+import com.example.data.model.ThemeAndLauncherConfig
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.LocalMyTvColors
+
+data class PillNavTab(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+/**
+ * ClearTV-inspired floating pill bottom navigation bar with glowing warm-gold active indicator
+ * and explicit navigationBarsPadding() so it never overlaps system gesture bars.
+ */
+@Composable
+fun FloatingPillBottomNav(
+    tabs: List<PillNavTab>,
+    currentRoute: String,
+    onSelectTab: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extended = LocalMyTvColors.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(34.dp),
+            color = if (extended.isDark) Color(0xF2151923) else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = if (extended.isCartoon) 2.dp else 1.dp,
+                color = if (extended.isCartoon) extended.glowStart.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+            ),
+            shadowElevation = 12.dp,
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    val scale by animateFloatAsState(
+                        targetValue = if (selected) 1.06f else 1.0f,
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                        label = "pill_scale_${tab.route}"
+                    )
+                    val bgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent,
+                        label = "pill_bg_${tab.route}"
+                    )
+                    val tintColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "pill_tint_${tab.route}"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .scale(scale)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(bgColor)
+                            .clickable { onSelectTab(tab.route) }
+                            .padding(vertical = 6.dp)
+                            .testTag("nav_tab_${tab.route}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (selected) 30.dp else 26.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = tintColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = tintColor,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickSettingsBottomSheet(
+    config: ThemeAndLauncherConfig,
+    savedTvs: List<SavedTvEntity>,
+    connectedIp: String,
+    onDismiss: () -> Unit,
+    onSelectLanguage: (String) -> Unit,
+    onToggleLiveMirrorAuto: (Boolean) -> Unit,
+    onConnectSavedTv: (SavedTvEntity) -> Unit,
+    onOpenSetupGuide: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val extended = LocalMyTvColors.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = strings.settingsTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold
+            )
+
+            // 1-Tap English / Hindi Switcher
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Language, contentDescription = null, tint = extended.glowStart)
+                        Text(strings.languageLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        FilterChip(
+                            selected = config.appLanguage != "hi",
+                            onClick = { onSelectLanguage("en") },
+                            label = { Text("English", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.weight(1f).testTag("lang_chip_en")
+                        )
+                        FilterChip(
+                            selected = config.appLanguage == "hi",
+                            onClick = { onSelectLanguage("hi") },
+                            label = { Text("हिंदी (Hindi)", fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.weight(1f).testTag("lang_chip_hi")
+                        )
+                    }
+                }
+            }
+
+            // Auto Live TV Screen View Toggle
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Visibility, contentDescription = null, tint = extended.glowEnd)
+                        Column {
+                            Text("Auto Live TV Screen View", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Text("Show live TV home screen on phone automatically", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Switch(
+                        checked = config.liveMirrorAutoEnabled,
+                        onCheckedChange = onToggleLiveMirrorAuto,
+                        modifier = Modifier.testTag("settings_live_mirror_switch")
+                    )
+                }
+            }
+
+            // Saved TVs quick list
+            if (savedTvs.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(strings.savedTvsLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    savedTvs.take(3).forEach { tv ->
+                        val active = tv.ipAddress == connectedIp
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onConnectSavedTv(tv)
+                                    onDismiss()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.Tv, contentDescription = null, tint = if (active) extended.success else extended.glowStart, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tv.friendlyName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                    Text("${tv.ipAddress}:${tv.port}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(
+                                    text = if (active) "Connected" else "Connect",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) extended.success else MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    onDismiss()
+                    onOpenSetupGuide()
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_setup_guide_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(strings.setupGuideLabel, fontWeight = FontWeight.Bold)
+            }
+
+            Text(
+                text = "My TV v4.0 • 29 Launchers • 55 Themes • Local Storage & AI Ready",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}

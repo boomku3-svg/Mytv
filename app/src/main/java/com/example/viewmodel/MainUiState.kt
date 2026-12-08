@@ -7,6 +7,7 @@ import com.example.data.catalog.DebloatCatalog
 import com.example.data.model.AdbLogEntry
 import com.example.data.model.AiChatMessage
 import com.example.data.model.AuditFinding
+import com.example.data.model.BoostSessionRecord
 import com.example.data.model.DiscoveredTv
 import com.example.data.model.InstalledTvApp
 import com.example.data.model.PrivateDnsPreset
@@ -57,6 +58,8 @@ data class MainUiState(
     val busyMessage: String = "",
     val busyProgress: Float = 0f,
     val lastDebloatSummary: DebloatExecutionSummary? = null,
+    val latestBoostSession: BoostSessionRecord? = null,
+    val boostHistory: List<BoostSessionRecord> = emptyList(),
     val lastLauncherResult: LauncherTakeoverResult? = null,
     val wifiTrapWarningVisible: Boolean = false,
     val showUsbPowerWarning: Boolean = true,

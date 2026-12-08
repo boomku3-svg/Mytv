@@ -36,6 +36,8 @@ object ThemeCatalog {
     )
 
     val ALL_THEMES: List<CustomThemePreset> = listOf(
+        // --- FLAGSHIP DEFAULT ---
+        CustomThemePreset("obsidian_gold", "Obsidian Gold", "Minimal Pro", Color(0xFFFFA726), Color(0xFFFFD54F), Color(0xFF10E89B), Color(0xFF080A0F), Color(0xFF131722), Color(0xFFFFFBF2), Color(0xFFFFFFFF)),
         // --- CARTOON POP (10) ---
         CustomThemePreset("cartoon_bubblegum", "Bubblegum Comic", "Cartoon Pop", Color(0xFFFF4DA6), Color(0xFF00E5FF), Color(0xFFFFD600), Color(0xFF160B24), Color(0xFF241438), Color(0xFFFFF0F7), Color(0xFFFFFFFF)),
         CustomThemePreset("cartoon_sunny", "Sunny Toon", "Cartoon Pop", Color(0xFFFFB703), Color(0xFFFF595E), Color(0xFF1982C4), Color(0xFF15120A), Color(0xFF231D11), Color(0xFFFFFBEB), Color(0xFFFFFFFF)),

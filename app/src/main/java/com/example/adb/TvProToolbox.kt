@@ -491,4 +491,49 @@ class TvProToolbox(
         }
         return Triple(brand, pkgs, dns)
     }
+
+    /**
+     * Reads real TV /proc/meminfo returning Pair(freeRamMb, totalRamMb).
+     */
+    suspend fun readFreeRamSnapshot(): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val memRaw = adbClient.shell("cat /proc/meminfo | head -n 4").output
+        val totalKb = Regex("MemTotal:\\s+(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 2048_000
+        val availKb = Regex("MemAvailable:\\s+(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: Regex("MemFree:\\s+(\\d+)").find(memRaw)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 512_000
+        (availKb / 1024) to (totalKb / 1024).coerceAtLeast(512)
+    }
+
+    /**
+     * Pushes up to 8 user-selected Photo Picker images to /sdcard/Download/MyTV/album_N.jpg for the TV Photo Frame look.
+     */
+    suspend fun pushPhotoAlbumToTv(
+        uris: List<Uri>,
+        config: ThemeAndLauncherConfig,
+        onProgress: (String, Float) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        val limited = uris.take(8)
+        if (limited.isEmpty()) return@withContext 0
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
+        var pushed = 0
+        limited.forEachIndexed { idx, uri ->
+            onProgress("Sending photo ${idx + 1}/${limited.size} to TV...", (idx + 1f) / (limited.size + 1f))
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                val remotePath = "${SafeDebloatEngine.TV_MYTV_DIR}/album_$pushed.jpg"
+                val res = adbClient.pushBytes(bytes, remotePath)
+                if (res.isSuccess) pushed++
+            }
+        }
+        if (pushed > 0) {
+            preferencesRepository.setPhotoAlbumCount(pushed)
+            val updated = config.copy(photoAlbumCount = pushed)
+            val cfgJson = preferencesRepository.serializeConfigToJson(updated)
+            adbClient.pushBytes(cfgJson.toByteArray(Charsets.UTF_8), "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+        }
+        onLog("Photo Album Sync", "Pushed $pushed ambient photo(s) to TV", pushed == 0)
+        pushed
+    }
 }

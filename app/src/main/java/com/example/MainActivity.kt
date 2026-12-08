@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,21 +31,19 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -57,14 +53,17 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -84,6 +83,11 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.data.model.SurfaceMode
 import com.example.tv.TvLauncherActivity
+import com.example.ui.components.FloatingPillBottomNav
+import com.example.ui.components.PillNavTab
+import com.example.ui.components.QuickSettingsBottomSheet
+import com.example.ui.i18n.AppStringsCatalog
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DebloatScreen
@@ -98,26 +102,11 @@ import com.example.viewmodel.MainViewModel
 
 private const val ROUTE_DASHBOARD = "dashboard"
 private const val ROUTE_DEBLOAT = "debloat"
+private const val ROUTE_THEMES = "themes"
 private const val ROUTE_REMOTE = "remote"
 private const val ROUTE_TOOLS = "tools"
-private const val ROUTE_THEMES = "themes"
 private const val ROUTE_SETUP_GUIDE = "setup_guide"
 private const val ROUTE_AI_ASSISTANT = "ai_assistant"
-
-private data class TopTab(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
-
-private val TOP_TABS = listOf(
-    TopTab(ROUTE_DASHBOARD, "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    TopTab(ROUTE_DEBLOAT, "Clean", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
-    TopTab(ROUTE_REMOTE, "Remote", Icons.Filled.SettingsRemote, Icons.Outlined.SettingsRemote),
-    TopTab(ROUTE_TOOLS, "Tools", Icons.Filled.Build, Icons.Outlined.Build),
-    TopTab(ROUTE_THEMES, "Themes", Icons.Filled.Palette, Icons.Outlined.Palette)
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -160,12 +149,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            MyTvTheme(
-                themeId = themeConfig.themeId,
-                surfaceMode = themeConfig.surfaceMode,
-                cartoonUiEnabled = themeConfig.cartoonUiEnabled
-            ) {
-                MyTvControllerShell(viewModel = viewModel)
+            val strings = remember(themeConfig.appLanguage) {
+                AppStringsCatalog.forCode(themeConfig.appLanguage)
+            }
+
+            CompositionLocalProvider(LocalAppStrings provides strings) {
+                MyTvTheme(
+                    themeId = themeConfig.themeId,
+                    surfaceMode = themeConfig.surfaceMode,
+                    cartoonUiEnabled = themeConfig.cartoonUiEnabled
+                ) {
+                    MyTvControllerShell(viewModel = viewModel)
+                }
             }
         }
     }
@@ -185,7 +180,19 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
     val snapshots by viewModel.restoreSnapshots.collectAsStateWithLifecycle()
     val pendingTasks by viewModel.pendingRestoreTasks.collectAsStateWithLifecycle()
     val extended = LocalMyTvColors.current
+    val strings = LocalAppStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var showQuickSettings by rememberSaveable { mutableStateOf(false) }
+
+    val pillTabs = remember(strings) {
+        listOf(
+            PillNavTab(ROUTE_DASHBOARD, strings.tabHome, Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
+            PillNavTab(ROUTE_DEBLOAT, strings.tabClean, Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
+            PillNavTab(ROUTE_THEMES, strings.tabLooks, Icons.Filled.GridView, Icons.Outlined.GridView),
+            PillNavTab(ROUTE_REMOTE, strings.tabRemote, Icons.Filled.SettingsRemote, Icons.Outlined.SettingsRemote),
+            PillNavTab(ROUTE_TOOLS, strings.tabTools, Icons.Filled.Build, Icons.Outlined.Build)
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -209,6 +216,19 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
 
     fun launchTvMode() {
         context.startActivity(Intent(context, TvLauncherActivity::class.java))
+    }
+
+    if (showQuickSettings) {
+        QuickSettingsBottomSheet(
+            config = themeConfig,
+            savedTvs = savedTvs,
+            connectedIp = uiState.connectedTvIp,
+            onDismiss = { showQuickSettings = false },
+            onSelectLanguage = viewModel::setAppLanguage,
+            onToggleLiveMirrorAuto = viewModel::setLiveMirrorAutoEnabled,
+            onConnectSavedTv = { tv -> viewModel.connectToTv(tv.ipAddress, tv.port, tv.friendlyName) },
+            onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) }
+        )
     }
 
     val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE || currentRoute == ROUTE_AI_ASSISTANT
@@ -272,10 +292,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                                 modifier = Modifier
                                                     .size(7.dp)
                                                     .clip(CircleShape)
-                                                    .background(if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    .background(if (connected) extended.success else MaterialTheme.colorScheme.primary)
                                             )
                                             Text(
-                                                text = if (connected) uiState.connectedTvIp else "Auto-Scan",
+                                                text = if (connected) uiState.connectedTvIp else "Wi-Fi",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -293,10 +313,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                     Text("AI", fontWeight = FontWeight.ExtraBold)
                                 }
                                 IconButton(
-                                    onClick = { navController.navigate(ROUTE_SETUP_GUIDE) },
-                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("topbar_setup_guide_button")
+                                    onClick = { showQuickSettings = true },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("topbar_quick_settings_button")
                                 ) {
-                                    Icon(Icons.Outlined.HelpOutline, contentDescription = stringResource(R.string.cd_setup_guide))
+                                    Icon(Icons.Outlined.Settings, contentDescription = strings.settingsTitle)
                                 }
                             },
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
@@ -304,28 +324,18 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                     },
                     bottomBar = {
                         if (!useNavRail && !isFullScreenRoute) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                windowInsets = WindowInsets.navigationBars
-                            ) {
-                                TOP_TABS.forEach { tab ->
-                                    val selected = currentRoute == tab.route
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { navigateToTab(tab.route) },
-                                        icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
-                                        label = { Text(tab.label, maxLines = 1) },
-                                        modifier = Modifier.testTag("nav_tab_${tab.route}")
-                                    )
-                                }
-                            }
+                            FloatingPillBottomNav(
+                                tabs = pillTabs,
+                                currentRoute = currentRoute,
+                                onSelectTab = ::navigateToTab
+                            )
                         }
                     }
                 ) { innerPadding ->
                     Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                         if (useNavRail) {
                             NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight()) {
-                                TOP_TABS.forEach { tab ->
+                                pillTabs.forEach { tab ->
                                     val selected = currentRoute == tab.route
                                     NavigationRailItem(
                                         selected = selected,
@@ -398,6 +408,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
                                             onRunQuickOtaAudit = viewModel::runPostUpdateAudit,
                                             onLaunchTvPreview = ::launchTvMode,
+                                            onLaunchTvApp = viewModel::launchTvApp,
                                             onClearLogs = viewModel::clearLogs
                                         )
                                     }
@@ -410,6 +421,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onToggleCategory = viewModel::toggleCategory,
                                             onToggleRule = viewModel::toggleRulePackage,
                                             onRunOptimize = viewModel::requestSafeOptimization,
+                                            onRunQuickBoost = viewModel::runQuickMeasuredBoost,
+                                            onRestoreAnimations = viewModel::restoreDefaultAnimations,
                                             onDismissWifiTrap = viewModel::dismissWifiTrapWarning,
                                             onConfirmSkipWifiTrap = viewModel::confirmOptimizeSkippingWifiTrap,
                                             onConfirmIncludeWifiTrap = viewModel::confirmOptimizeIncludingWifiTrap,
@@ -431,6 +444,33 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSetBgProcessLimit = viewModel::setBackgroundProcessLimit
                                         )
                                     }
+                                    composable(ROUTE_THEMES) {
+                                        ThemeAndLauncherScreen(
+                                            uiState = uiState,
+                                            config = themeConfig,
+                                            onSelectThemeId = viewModel::setThemeId,
+                                            onSelectSurfaceMode = viewModel::setSurfaceMode,
+                                            onToggleCartoonUi = viewModel::setCartoonUiEnabled,
+                                            onApplyLauncherLook = viewModel::applyLauncherLook,
+                                            onInstallWallpaper = viewModel::installWallpaperOnTv,
+                                            onGenerateAiWallpaper = viewModel::generateAiWallpaper,
+                                            onInstallAiWallpaper = viewModel::installGeneratedAiWallpaper,
+                                            onResetAiWallpaper = viewModel::resetAiWallpaperState,
+                                            onSetTvInfoWidgets = viewModel::setTvInfoWidgets,
+                                            onSetAppSortOrder = viewModel::setAppSortOrder,
+                                            onTogglePinApp = viewModel::togglePinTvApp,
+                                            onToggleHideApp = viewModel::toggleHideTvApp,
+                                            onRenameApp = viewModel::renameTvApp,
+                                            onPushPhotoAlbum = viewModel::pushPhotoAlbum,
+                                            onDockCountChange = viewModel::setDockCount,
+                                            onSelectBootTarget = viewModel::setBootTarget,
+                                            onToggleOledShift = viewModel::setOledPixelShift,
+                                            onSetKidsMode = viewModel::setKidsMode,
+                                            onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
+                                            onSyncConfigNow = viewModel::syncThemeConfigNow,
+                                            onPreviewTvLauncher = ::launchTvMode
+                                        )
+                                    }
                                     composable(ROUTE_REMOTE) {
                                         RemoteScreen(
                                             uiState = uiState,
@@ -445,7 +485,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onKillForegroundApp = viewModel::killForegroundApp,
                                             onCaptureScreenshot = viewModel::captureTvScreenshot,
                                             onDismissScreenshot = viewModel::dismissScreenshot,
-                                            onSendWakeOnLan = viewModel::sendWakeOnLan
+                                            onSendWakeOnLan = viewModel::sendWakeOnLan,
+                                            onLaunchTvApp = viewModel::launchTvApp,
+                                            onPickTv = { navigateToTab(ROUTE_DASHBOARD) },
+                                            appRenames = themeConfig.appRenames
                                         )
                                     }
                                     composable(ROUTE_TOOLS) {
@@ -467,27 +510,6 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onClearBatchSelection = viewModel::clearBatchSelection,
                                             onBatchUninstallSelected = viewModel::batchUninstallSelectedApps,
                                             onExtractApkToUri = viewModel::extractTvApkToUri
-                                        )
-                                    }
-                                    composable(ROUTE_THEMES) {
-                                        ThemeAndLauncherScreen(
-                                            uiState = uiState,
-                                            config = themeConfig,
-                                            onSelectThemeId = viewModel::setThemeId,
-                                            onSelectSurfaceMode = viewModel::setSurfaceMode,
-                                            onToggleCartoonUi = viewModel::setCartoonUiEnabled,
-                                            onSelectLauncherStyle = viewModel::setTvLauncherStyle,
-                                            onInstallWallpaper = viewModel::installWallpaperOnTv,
-                                            onGenerateAiWallpaper = viewModel::generateAiWallpaper,
-                                            onInstallAiWallpaper = viewModel::installGeneratedAiWallpaper,
-                                            onResetAiWallpaper = viewModel::resetAiWallpaperState,
-                                            onDockCountChange = viewModel::setDockCount,
-                                            onSelectBootTarget = viewModel::setBootTarget,
-                                            onToggleOledShift = viewModel::setOledPixelShift,
-                                            onSetKidsMode = viewModel::setKidsMode,
-                                            onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
-                                            onSyncConfigNow = viewModel::syncThemeConfigNow,
-                                            onPreviewTvLauncher = ::launchTvMode
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}

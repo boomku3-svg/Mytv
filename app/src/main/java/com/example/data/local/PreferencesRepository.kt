@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.BootTarget
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
+import com.example.data.model.TvAppSortOrder
 import com.example.data.model.TvLauncherStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -27,12 +28,21 @@ class PreferencesRepository(private val context: Context) {
         val SURFACE_MODE = stringPreferencesKey("surface_mode")
         val CARTOON_UI = booleanPreferencesKey("cartoon_ui_enabled")
         val TV_LAYOUT = stringPreferencesKey("tv_layout_style")
+        val LAUNCHER_LOOK_ID = stringPreferencesKey("launcher_look_id")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
         val WALLPAPER_ID = stringPreferencesKey("wallpaper_id")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val DOCK_COUNT = intPreferencesKey("dock_count")
         val PINNED_PACKAGES = stringPreferencesKey("pinned_packages_csv")
         val HIDDEN_PACKAGES = stringPreferencesKey("hidden_packages_csv")
         val LOCKED_PACKAGES = stringPreferencesKey("locked_packages_csv")
+        val APP_RENAMES = stringPreferencesKey("app_renames_json")
+        val APP_SORT_ORDER = stringPreferencesKey("app_sort_order")
+        val SHOW_CLOCK_ON_TV = booleanPreferencesKey("show_clock_on_tv")
+        val SHOW_WEATHER_ON_TV = booleanPreferencesKey("show_weather_on_tv")
+        val SHOW_RAM_ON_TV = booleanPreferencesKey("show_ram_on_tv")
+        val SHOW_HDMI_STRIP_ON_TV = booleanPreferencesKey("show_hdmi_strip_on_tv")
+        val PHOTO_ALBUM_COUNT = intPreferencesKey("photo_album_count")
         val BOOT_TARGET = stringPreferencesKey("boot_target")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect_enabled")
         val AUTO_MAINTAIN = booleanPreferencesKey("auto_maintain_on_connect")
@@ -48,16 +58,25 @@ class PreferencesRepository(private val context: Context) {
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
         ThemeAndLauncherConfig(
-            themeId = prefs[Keys.THEME_ID] ?: "aurora_emerald",
+            themeId = prefs[Keys.THEME_ID] ?: "obsidian_gold",
             surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.OLED_MIDNIGHT.id),
             cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: false,
             tvLauncherStyle = TvLauncherStyle.fromId(prefs[Keys.TV_LAYOUT] ?: TvLauncherStyle.APPLE_TV_HERO.id),
+            launcherLookId = prefs[Keys.LAUNCHER_LOOK_ID] ?: "apple_tv_hero",
+            appLanguage = prefs[Keys.APP_LANGUAGE] ?: "en",
             wallpaperId = prefs[Keys.WALLPAPER_ID] ?: "aurora_horizon",
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
             dockCount = (prefs[Keys.DOCK_COUNT] ?: 6).coerceIn(4, 7),
             pinnedPackages = decodeCsv(prefs[Keys.PINNED_PACKAGES]),
             hiddenPackages = decodeCsv(prefs[Keys.HIDDEN_PACKAGES]),
             lockedPackages = decodeCsv(prefs[Keys.LOCKED_PACKAGES]),
+            appRenames = decodeStringMap(prefs[Keys.APP_RENAMES]),
+            appSortOrder = TvAppSortOrder.fromId(prefs[Keys.APP_SORT_ORDER] ?: TvAppSortOrder.PINNED.id),
+            showClockOnTv = prefs[Keys.SHOW_CLOCK_ON_TV] ?: true,
+            showWeatherOnTv = prefs[Keys.SHOW_WEATHER_ON_TV] ?: true,
+            showRamOnTv = prefs[Keys.SHOW_RAM_ON_TV] ?: true,
+            showHdmiStripOnTv = prefs[Keys.SHOW_HDMI_STRIP_ON_TV] ?: true,
+            photoAlbumCount = prefs[Keys.PHOTO_ALBUM_COUNT] ?: 0,
             bootTarget = BootTarget.fromId(prefs[Keys.BOOT_TARGET] ?: BootTarget.MY_TV_HOME.id),
             autoConnectEnabled = prefs[Keys.AUTO_CONNECT] ?: true,
             autoMaintainOnConnect = prefs[Keys.AUTO_MAINTAIN] ?: false,
@@ -95,6 +114,50 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setTvLauncherStyle(style: TvLauncherStyle) {
         context.myTvDataStore.edit { it[Keys.TV_LAYOUT] = style.id }
+    }
+
+    suspend fun setLauncherLook(lookId: String, fallbackStyle: TvLauncherStyle, wallpaperId: String? = null) {
+        context.myTvDataStore.edit {
+            it[Keys.LAUNCHER_LOOK_ID] = lookId
+            it[Keys.TV_LAYOUT] = fallbackStyle.id
+            if (!wallpaperId.isNullOrBlank()) {
+                it[Keys.WALLPAPER_ID] = wallpaperId
+            }
+        }
+    }
+
+    suspend fun setAppLanguage(languageCode: String) {
+        context.myTvDataStore.edit { it[Keys.APP_LANGUAGE] = languageCode }
+    }
+
+    suspend fun setTvInfoWidgets(
+        showClock: Boolean? = null,
+        showWeather: Boolean? = null,
+        showRam: Boolean? = null,
+        showHdmiStrip: Boolean? = null
+    ) {
+        context.myTvDataStore.edit { prefs ->
+            showClock?.let { prefs[Keys.SHOW_CLOCK_ON_TV] = it }
+            showWeather?.let { prefs[Keys.SHOW_WEATHER_ON_TV] = it }
+            showRam?.let { prefs[Keys.SHOW_RAM_ON_TV] = it }
+            showHdmiStrip?.let { prefs[Keys.SHOW_HDMI_STRIP_ON_TV] = it }
+        }
+    }
+
+    suspend fun setAppSortOrder(order: TvAppSortOrder) {
+        context.myTvDataStore.edit { it[Keys.APP_SORT_ORDER] = order.id }
+    }
+
+    suspend fun setAppRename(packageName: String, customLabel: String?) {
+        context.myTvDataStore.edit { prefs ->
+            val map = decodeStringMap(prefs[Keys.APP_RENAMES]).toMutableMap()
+            if (customLabel.isNullOrBlank()) map.remove(packageName) else map[packageName] = customLabel.trim()
+            prefs[Keys.APP_RENAMES] = encodeStringMap(map)
+        }
+    }
+
+    suspend fun setPhotoAlbumCount(count: Int) {
+        context.myTvDataStore.edit { it[Keys.PHOTO_ALBUM_COUNT] = count.coerceAtLeast(0) }
     }
 
     suspend fun setWallpaperId(wallpaperId: String, customPath: String? = null) {
@@ -171,9 +234,17 @@ class PreferencesRepository(private val context: Context) {
             put("surfaceMode", config.surfaceMode.id)
             put("cartoonUiEnabled", config.cartoonUiEnabled)
             put("tvLauncherStyle", config.tvLauncherStyle.id)
+            put("launcherLookId", config.launcherLookId)
+            put("appLanguage", config.appLanguage)
             put("wallpaperId", config.wallpaperId)
             put("customWallpaperPath", config.customWallpaperPath)
             put("dockCount", config.dockCount)
+            put("appSortOrder", config.appSortOrder.id)
+            put("showClockOnTv", config.showClockOnTv)
+            put("showWeatherOnTv", config.showWeatherOnTv)
+            put("showRamOnTv", config.showRamOnTv)
+            put("showHdmiStripOnTv", config.showHdmiStripOnTv)
+            put("photoAlbumCount", config.photoAlbumCount)
             put("bootTarget", config.bootTarget.id)
             put("oledPixelShiftEnabled", config.oledPixelShiftEnabled)
             put("kidsModeEnabled", config.kidsModeEnabled)
@@ -181,6 +252,9 @@ class PreferencesRepository(private val context: Context) {
             put("pinnedPackages", JSONArray(config.pinnedPackages))
             put("hiddenPackages", JSONArray(config.hiddenPackages))
             put("lockedPackages", JSONArray(config.lockedPackages))
+            val renamesObj = JSONObject()
+            config.appRenames.forEach { (k, v) -> renamesObj.put(k, v) }
+            put("appRenames", renamesObj)
             val remapsObj = JSONObject()
             config.buttonRemaps.forEach { (k, v) -> remapsObj.put(k.toString(), v) }
             put("buttonRemaps", remapsObj)
@@ -197,9 +271,17 @@ class PreferencesRepository(private val context: Context) {
                 if (json.has("surfaceMode")) prefs[Keys.SURFACE_MODE] = json.getString("surfaceMode")
                 if (json.has("cartoonUiEnabled")) prefs[Keys.CARTOON_UI] = json.getBoolean("cartoonUiEnabled")
                 if (json.has("tvLauncherStyle")) prefs[Keys.TV_LAYOUT] = json.getString("tvLauncherStyle")
+                if (json.has("launcherLookId")) prefs[Keys.LAUNCHER_LOOK_ID] = json.getString("launcherLookId")
+                if (json.has("appLanguage")) prefs[Keys.APP_LANGUAGE] = json.getString("appLanguage")
                 if (json.has("wallpaperId")) prefs[Keys.WALLPAPER_ID] = json.getString("wallpaperId")
                 if (json.has("customWallpaperPath")) prefs[Keys.CUSTOM_WALLPAPER_PATH] = json.getString("customWallpaperPath")
                 if (json.has("dockCount")) prefs[Keys.DOCK_COUNT] = json.getInt("dockCount").coerceIn(4, 7)
+                if (json.has("appSortOrder")) prefs[Keys.APP_SORT_ORDER] = json.getString("appSortOrder")
+                if (json.has("showClockOnTv")) prefs[Keys.SHOW_CLOCK_ON_TV] = json.getBoolean("showClockOnTv")
+                if (json.has("showWeatherOnTv")) prefs[Keys.SHOW_WEATHER_ON_TV] = json.getBoolean("showWeatherOnTv")
+                if (json.has("showRamOnTv")) prefs[Keys.SHOW_RAM_ON_TV] = json.getBoolean("showRamOnTv")
+                if (json.has("showHdmiStripOnTv")) prefs[Keys.SHOW_HDMI_STRIP_ON_TV] = json.getBoolean("showHdmiStripOnTv")
+                if (json.has("photoAlbumCount")) prefs[Keys.PHOTO_ALBUM_COUNT] = json.getInt("photoAlbumCount")
                 if (json.has("bootTarget")) prefs[Keys.BOOT_TARGET] = json.getString("bootTarget")
                 if (json.has("oledPixelShiftEnabled")) prefs[Keys.OLED_PIXEL_SHIFT] = json.getBoolean("oledPixelShiftEnabled")
                 if (json.has("kidsModeEnabled")) prefs[Keys.KIDS_MODE] = json.getBoolean("kidsModeEnabled")
@@ -216,6 +298,9 @@ class PreferencesRepository(private val context: Context) {
                     val arr = json.getJSONArray("lockedPackages")
                     prefs[Keys.LOCKED_PACKAGES] = List(arr.length()) { arr.getString(it) }.joinToString(",")
                 }
+                if (json.has("appRenames")) {
+                    prefs[Keys.APP_RENAMES] = json.getJSONObject("appRenames").toString()
+                }
                 if (json.has("buttonRemaps")) {
                     prefs[Keys.BUTTON_REMAPS] = json.getJSONObject("buttonRemaps").toString()
                 }
@@ -227,6 +312,26 @@ class PreferencesRepository(private val context: Context) {
     private fun decodeCsv(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun decodeStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = obj.getString(k)
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 
     private fun decodeRemaps(raw: String?): Map<Int, String> {

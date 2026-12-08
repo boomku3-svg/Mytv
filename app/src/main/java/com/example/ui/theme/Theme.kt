@@ -65,9 +65,9 @@ private val CartoonShapes = Shapes(
 
 @Composable
 fun MyTvTheme(
-    themeId: String = "electric_cyan",
-    surfaceMode: SurfaceMode = SurfaceMode.CARTOON_POP,
-    cartoonUiEnabled: Boolean = true,
+    themeId: String = "obsidian_gold",
+    surfaceMode: SurfaceMode = SurfaceMode.OLED_MIDNIGHT,
+    cartoonUiEnabled: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current

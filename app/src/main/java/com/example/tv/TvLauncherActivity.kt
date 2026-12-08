@@ -1,5 +1,7 @@
 package com.example.tv
 
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -46,11 +49,14 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -85,18 +91,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.ThemeAndLauncherConfig
-import com.example.data.model.TvLauncherStyle
+import com.example.data.model.TvAppSortOrder
+import com.example.ui.theme.LauncherLayoutKind
+import com.example.ui.theme.LauncherLookCatalog
 import com.example.ui.theme.LocalMyTvColors
 import com.example.ui.theme.MyTvTheme
-import com.example.ui.theme.ThemeCatalog
+import com.example.ui.theme.TvLauncherLook
 import com.example.ui.theme.WallpaperBackdrop
 import com.example.ui.theme.WallpaperCatalog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -150,6 +161,7 @@ private fun TvLauncherRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val extended = LocalMyTvColors.current
+    val activeLook = remember(config.launcherLookId) { LauncherLookCatalog.byId(config.launcherLookId) }
 
     var allApps by remember { mutableStateOf<List<TvLaunchableApp>>(emptyList()) }
     var lastFocusedPkg by rememberSaveable { mutableStateOf<String?>(null) }
@@ -157,13 +169,22 @@ private fun TvLauncherRoot(
     var pinChallengeTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pinEntered by remember { mutableStateOf("") }
     var selectedSidebarCategory by rememberSaveable { mutableStateOf("All") }
+    var quickFindQuery by rememberSaveable { mutableStateOf("") }
     var clockText by remember { mutableStateOf("") }
+    var freeRamLabel by remember { mutableStateOf("") }
     var pixelShiftTick by remember { mutableIntStateOf(0) }
+    var albumIndex by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         while (true) {
             clockText = fmt.format(Date())
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val mi = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(mi)
+                freeRamLabel = "${mi.availMem / (1024 * 1024)} MB free"
+            }
             delay(15_000L)
         }
     }
@@ -175,18 +196,53 @@ private fun TvLauncherRoot(
         }
     }
 
+    LaunchedEffect(activeLook.layoutKind, config.photoAlbumCount) {
+        while (activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME && config.photoAlbumCount > 1) {
+            delay(10_000L)
+            albumIndex = (albumIndex + 1) % config.photoAlbumCount
+        }
+    }
+
     LaunchedEffect(Unit) { allApps = TvAppLoader.loadApps(context) }
 
-    val customWallpaperBitmap by produceState<ImageBitmap?>(initialValue = null, config.wallpaperId, config.customWallpaperPath) {
-        val file = File("/sdcard/Download/MyTV/wallpaper.jpg")
-        value = if (config.wallpaperId == "custom_photo" && file.exists() && file.canRead()) {
-            runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
-        } else null
+    val customWallpaperBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        config.wallpaperId,
+        config.customWallpaperPath,
+        activeLook.layoutKind,
+        albumIndex
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val targetFile = if (activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME && config.photoAlbumCount > 0) {
+                File("/sdcard/Download/MyTV/album_$albumIndex.jpg")
+            } else {
+                File("/sdcard/Download/MyTV/wallpaper.jpg")
+            }
+            if ((config.wallpaperId == "custom_photo" || activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME) &&
+                targetFile.exists() && targetFile.canRead()
+            ) {
+                runCatching { BitmapFactory.decodeFile(targetFile.absolutePath)?.asImageBitmap() }.getOrNull()
+            } else null
+        }
     }
 
-    val visibleApps = remember(allApps, config.hiddenPackages) {
-        allApps.filterNot { it.packageName in config.hiddenPackages }
+    val visibleApps = remember(allApps, config.hiddenPackages, config.appRenames, config.appSortOrder, config.pinnedPackages) {
+        val base = allApps
+            .filterNot { it.packageName in config.hiddenPackages }
+            .map { app ->
+                val renamed = config.appRenames[app.packageName]
+                if (!renamed.isNullOrBlank()) app.copy(label = renamed) else app
+            }
+        when (config.appSortOrder) {
+            TvAppSortOrder.AZ -> base.sortedBy { it.label.lowercase() }
+            TvAppSortOrder.STREAMING_FIRST -> base.sortedByDescending { app ->
+                val k = (app.label + app.packageName).lowercase()
+                listOf("youtube", "netflix", "prime", "hotstar", "disney", "plex", "kodi", "spotify").any { it in k }
+            }
+            TvAppSortOrder.PINNED -> base.sortedByDescending { it.packageName in config.pinnedPackages }
+        }
     }
+
     val pinnedApps = remember(visibleApps, config.pinnedPackages, config.dockCount) {
         val explicit = config.pinnedPackages.mapNotNull { pkg -> visibleApps.firstOrNull { it.packageName == pkg } }
         if (explicit.isNotEmpty()) explicit.take(config.dockCount) else visibleApps.take(config.dockCount)
@@ -306,19 +362,28 @@ private fun TvLauncherRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF05070B))
+            .background(if (activeLook.isPureOled) Color.Black else activeLook.bgBottom)
             .testTag("tv_launcher_root")
     ) {
-        if (config.tvLauncherStyle != TvLauncherStyle.MINIMALIST_GRID) {
+        if (!activeLook.isPureOled) {
             if (customWallpaperBitmap != null) {
                 Image(bitmap = customWallpaperBitmap!!, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             } else {
+                Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(activeLook.bgTop, activeLook.bgBottom))))
                 WallpaperBackdrop(wallpaper = activeWallpaper, modifier = Modifier.fillMaxSize())
             }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color(0x4405070B), Color(0xAA05070B), Color(0xF005070B))))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                activeLook.bgTop.copy(alpha = 0.45f),
+                                activeLook.bgBottom.copy(alpha = 0.72f),
+                                activeLook.bgBottom.copy(alpha = 0.94f)
+                            )
+                        )
+                    )
             )
         }
 
@@ -328,9 +393,9 @@ private fun TvLauncherRoot(
                 .statusBarsPadding()
                 .offset(x = shiftX.dp, y = shiftY.dp)
                 .padding(horizontal = 22.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // TV Top Bar + Quick HDMI Input Pills + 54-Theme Cycler
+            // TV Top Bar + Live Info Widgets + 29-Look Cycler
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -353,22 +418,40 @@ private fun TvLauncherRoot(
                                 }
                             }
                         }
-                        Text("${ThemeCatalog.byId(config.themeId).name} • ${config.tvLauncherStyle.label}", style = MaterialTheme.typography.labelMedium, color = extended.glowStart)
+                        Text("${activeLook.name} Look • ${visibleApps.size} apps", style = MaterialTheme.typography.labelMedium, color = activeLook.accent)
                     }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (config.showWeatherOnTv || activeLook.showWeatherCard) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = activeLook.cardColor) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.WbSunny, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(14.dp))
+                                Text("Clear", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (config.showRamOnTv && freeRamLabel.isNotBlank()) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = activeLook.cardColor) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Filled.Memory, contentDescription = null, tint = extended.success, modifier = Modifier.size(14.dp))
+                                Text(freeRamLabel, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    // Cycle through all 29 Launcher Looks directly on TV!
                     IconButton(
                         onClick = {
                             scope.launch {
-                                val all = ThemeCatalog.ALL_THEMES
-                                val idx = all.indexOfFirst { it.id == config.themeId }.coerceAtLeast(0)
-                                preferencesRepository.setThemeId(all[(idx + 1) % all.size].id)
+                                val all = LauncherLookCatalog.ALL_LOOKS
+                                val idx = all.indexOfFirst { it.id == config.launcherLookId }.coerceAtLeast(0)
+                                val next = all[(idx + 1) % all.size]
+                                preferencesRepository.setLauncherLook(next.id, next.fallbackStyle, next.wallpaperId)
                             }
                         },
                         modifier = Modifier.testTag("tv_cycle_theme_button")
                     ) {
-                        Icon(Icons.Filled.Palette, contentDescription = "Next Theme", tint = extended.glowStart)
+                        Icon(Icons.Filled.Palette, contentDescription = "Next Launcher Look", tint = activeLook.accent)
                     }
                     IconButton(onClick = {
                         val openSettings = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -381,50 +464,137 @@ private fun TvLauncherRoot(
                     }) {
                         Icon(Icons.Filled.Settings, contentDescription = "TV Settings", tint = Color.White)
                     }
-                    Text(clockText, style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    if (config.showClockOnTv) {
+                        Text(clockText, style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
-            // Quick HDMI Input Tiles Row
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("HDMI 1", "HDMI 2", "HDMI 3", "Live TV")) { source ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xAA111827),
-                        border = BorderStroke(if (extended.isCartoon) 2.dp else 1.dp, extended.glowStart.copy(alpha = 0.55f))
-                    ) {
-                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Filled.Tv, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(16.dp))
-                            Text(source, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            // Optional Quick HDMI Strip
+            if (config.showHdmiStripOnTv && activeLook.layoutKind != LauncherLayoutKind.PHOTO_FRAME && activeLook.layoutKind != LauncherLayoutKind.FOCUS_ZEN) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("HDMI 1", "HDMI 2", "HDMI 3", "Live TV")) { source ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = activeLook.cardColor,
+                            border = BorderStroke(1.dp, activeLook.accent.copy(alpha = 0.5f))
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.Tv, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(16.dp))
+                                Text(source, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
 
-            // 4 Layout Engines
-            when (config.tvLauncherStyle) {
-                TvLauncherStyle.FOCUS_MODE -> {
+            // 12 Distinct Multi-Look Layout Engines powering all 29 Launcher Looks!
+            when (activeLook.layoutKind) {
+                LauncherLayoutKind.HERO_DOCK, LauncherLayoutKind.BIG_SHELF -> {
+                    FloatingTvDock(pinnedApps, activeLook, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
+                    TvAppGrid(remainingApps, activeLook, 132.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                }
+
+                LauncherLayoutKind.PROJECTIVY_ROWS -> {
+                    val streaming = remember(visibleApps) {
+                        visibleApps.filter { app ->
+                            val k = (app.label + app.packageName).lowercase()
+                            listOf("youtube", "netflix", "prime", "hotstar", "disney", "plex", "kodi", "spotify", "tv").any { it in k }
+                        }
+                    }
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        item {
+                            Text("Favorites", style = MaterialTheme.typography.titleSmall, color = activeLook.accent, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.height(6.dp))
+                            FloatingTvDock(pinnedApps, activeLook, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
+                        }
+                        if (streaming.isNotEmpty()) {
+                            item {
+                                Text("Streaming & Media", style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                                Spacer(Modifier.height(6.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(streaming, key = { "stream_${it.packageName}" }) { app ->
+                                        TvAppTile(app, activeLook, app.packageName == lastFocusedPkg, { lastFocusedPkg = app.packageName }, { launchWithPinGuard(app) }, { contextMenuApp = app }, Modifier.width(142.dp))
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Text("All Apps", style = MaterialTheme.typography.titleSmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(visibleApps, key = { "all_${it.packageName}" }) { app ->
+                                    TvAppTile(app, activeLook, app.packageName == lastFocusedPkg, { lastFocusedPkg = app.packageName }, { launchWithPinGuard(app) }, { contextMenuApp = app }, Modifier.width(136.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LauncherLayoutKind.SIX_COLUMNS -> {
+                    TvAppGrid(visibleApps, activeLook, 102.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                }
+
+                LauncherLayoutKind.BIG_CARDS -> {
+                    TvAppGrid(visibleApps, activeLook, 178.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                }
+
+                LauncherLayoutKind.APP_STRIP, LauncherLayoutKind.PHOTO_FRAME -> {
                     Spacer(Modifier.weight(1f))
-                    FloatingTvDock(pinnedApps, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
-                    Spacer(Modifier.height(22.dp))
+                    FloatingTvDock(pinnedApps, activeLook, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
+                    Spacer(Modifier.height(10.dp))
                 }
 
-                TvLauncherStyle.APPLE_TV_HERO -> {
-                    FloatingTvDock(pinnedApps, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
-                    TvAppGrid(remainingApps, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                LauncherLayoutKind.FOCUS_ZEN -> {
+                    Spacer(Modifier.weight(1f))
+                    Text(clockText, style = MaterialTheme.typography.displayLarge, color = Color.White, fontWeight = FontWeight.ExtraBold, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    Spacer(Modifier.height(12.dp))
+                    FloatingTvDock(pinnedApps, activeLook, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
+                    Spacer(Modifier.weight(0.6f))
                 }
 
-                TvLauncherStyle.MINIMALIST_GRID -> {
-                    TvAppGrid(visibleApps, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                LauncherLayoutKind.QUICK_FIND -> {
+                    OutlinedTextField(
+                        value = quickFindQuery,
+                        onValueChange = { quickFindQuery = it },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = activeLook.accent) },
+                        placeholder = { Text("Quick Find any TV app...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val filtered = remember(visibleApps, quickFindQuery) {
+                        if (quickFindQuery.isBlank()) visibleApps
+                        else visibleApps.filter { it.label.contains(quickFindQuery, true) || it.packageName.contains(quickFindQuery, true) }
+                    }
+                    TvAppGrid(filtered, activeLook, 128.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
                 }
 
-                TvLauncherStyle.SIDEBAR_RAIL -> {
-                    Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Column(
-                            modifier = Modifier.width(126.dp).fillMaxHeight(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                LauncherLayoutKind.DASHBOARD_TELEMETRY -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = activeLook.cardColor,
+                        border = BorderStroke(1.dp, activeLook.accent.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("All", "Pinned", "Streaming", "Games", "Tools").forEach { cat ->
+                            Column {
+                                Text(clockText, style = MaterialTheme.typography.displaySmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                                Text("${activeLook.name} • ${freeRamLabel.ifBlank { "TV Ready" }}", style = MaterialTheme.typography.bodySmall, color = activeLook.accent)
+                            }
+                            Icon(Icons.Filled.WbSunny, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(34.dp))
+                        }
+                    }
+                    TvAppGrid(visibleApps, activeLook, 132.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                }
+
+                LauncherLayoutKind.SIDEBAR_RAIL -> {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(modifier = Modifier.width(122.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("All", "Pinned", "Streaming", "Games").forEach { cat ->
                                 FilterChip(
                                     selected = selectedSidebarCategory == cat,
                                     onClick = { selectedSidebarCategory = cat },
@@ -444,8 +614,12 @@ private fun TvLauncherRoot(
                                 else -> visibleApps
                             }
                         }
-                        TvAppGrid(sideApps, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
+                        TvAppGrid(sideApps, activeLook, 128.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
                     }
+                }
+
+                LauncherLayoutKind.APP_GRID -> {
+                    TvAppGrid(visibleApps, activeLook, 128.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
                 }
             }
         }
@@ -455,6 +629,7 @@ private fun TvLauncherRoot(
 @Composable
 private fun FloatingTvDock(
     apps: List<TvLaunchableApp>,
+    look: TvLauncherLook,
     lastFocusedPkg: String?,
     onFocus: (String) -> Unit,
     onLaunch: (TvLaunchableApp) -> Unit,
@@ -462,14 +637,14 @@ private fun FloatingTvDock(
 ) {
     val extended = LocalMyTvColors.current
     Surface(
-        color = Color(0xCC0D121B),
+        color = look.cardColor,
         shape = RoundedCornerShape(if (extended.isCartoon) 26.dp else 20.dp),
-        border = BorderStroke(if (extended.isCartoon) 2.2.dp else 1.dp, extended.glowStart.copy(alpha = 0.55f)),
+        border = BorderStroke(if (look.isFrostedGlass) 1.5.dp else 1.dp, look.accent.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(apps, key = { it.packageName }) { app ->
-                TvAppTile(app, app.packageName == lastFocusedPkg, { onFocus(app.packageName) }, { onLaunch(app) }, { onLongPress(app) }, Modifier.width(136.dp))
+            items(apps, key = { "dock_${it.packageName}" }) { app ->
+                TvAppTile(app, look, app.packageName == lastFocusedPkg, { onFocus(app.packageName) }, { onLaunch(app) }, { onLongPress(app) }, Modifier.width(136.dp))
             }
         }
     }
@@ -478,6 +653,8 @@ private fun FloatingTvDock(
 @Composable
 private fun TvAppGrid(
     apps: List<TvLaunchableApp>,
+    look: TvLauncherLook,
+    minTileSize: Dp,
     lastFocusedPkg: String?,
     onFocus: (String) -> Unit,
     onLaunch: (TvLaunchableApp) -> Unit,
@@ -485,14 +662,14 @@ private fun TvAppGrid(
     modifier: Modifier = Modifier
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 128.dp),
+        columns = GridCells.Adaptive(minSize = minTileSize),
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(apps, key = { it.packageName }) { app ->
-            TvAppTile(app, app.packageName == lastFocusedPkg, { onFocus(app.packageName) }, { onLaunch(app) }, { onLongPress(app) })
+            TvAppTile(app, look, app.packageName == lastFocusedPkg, { onFocus(app.packageName) }, { onLaunch(app) }, { onLongPress(app) })
         }
     }
 }
@@ -501,6 +678,7 @@ private fun TvAppGrid(
 @Composable
 private fun TvAppTile(
     app: TvLaunchableApp,
+    look: TvLauncherLook,
     isRememberedFocus: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -524,10 +702,10 @@ private fun TvAppTile(
         modifier = modifier
             .scale(scale)
             .clip(RoundedCornerShape(corner))
-            .background(if (isFocused) Color(0xFF1A2538) else Color(0xE0101622))
+            .background(if (isFocused) look.accent.copy(alpha = 0.24f) else look.cardColor)
             .border(
-                width = if (isFocused) 2.6.dp else if (extended.isCartoon) 1.8.dp else 1.dp,
-                color = if (isFocused) extended.glowStart else if (isRememberedFocus) extended.glowEnd else Color.White.copy(alpha = 0.16f),
+                width = if (isFocused) 2.6.dp else if (look.isFrostedGlass) 1.4.dp else 1.dp,
+                color = if (isFocused) look.accent else if (isRememberedFocus) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(corner)
             )
             .onFocusChanged {
@@ -547,7 +725,7 @@ private fun TvAppTile(
             if (bitmap != null) {
                 Image(bitmap = bitmap!!, contentDescription = app.label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(6.dp))
             } else {
-                Icon(Icons.Filled.Apps, contentDescription = app.label, tint = extended.glowStart, modifier = Modifier.size(28.dp))
+                Icon(Icons.Filled.Apps, contentDescription = app.label, tint = look.accent, modifier = Modifier.size(28.dp))
             }
         }
         Text(app.label, style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
