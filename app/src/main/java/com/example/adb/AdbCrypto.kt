@@ -20,10 +20,11 @@ import javax.crypto.Cipher
  */
 class AdbCrypto(context: Context) {
 
-    private val keyDir = File(context.filesDir, "adb_keys").apply { mkdirs() }
-    private val privateKeyFile = File(keyDir, "adbkey.pk8")
-    private val publicKeyFile = File(keyDir, "adbkey.x509")
-    private val adbPubFile = File(keyDir, "adbkey.pub")
+    private val appContext = context.applicationContext
+    private val keyDir by lazy { File(appContext.filesDir, "adb_keys").apply { mkdirs() } }
+    private val privateKeyFile by lazy { File(keyDir, "adbkey.pk8") }
+    private val publicKeyFile by lazy { File(keyDir, "adbkey.x509") }
+    private val adbPubFile by lazy { File(keyDir, "adbkey.pub") }
 
     private val keyPair: KeyPair by lazy { loadOrGenerateKeyPair() }
 

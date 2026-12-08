@@ -103,14 +103,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MainUiState(
-            adbKeyFingerprint = adbCrypto.keyFingerprint,
-            localWifiIp = networkDiscovery.getLocalIpv4Address() ?: "Wi-Fi not detected",
-            isWifiConnected = networkDiscovery.isWifiConnected()
+            adbKeyFingerprint = "",
+            localWifiIp = "Checking Wi-Fi...",
+            isWifiConnected = true
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
+        // Offload RSA-2048 keypair generation & network interface lookup off the main thread
+        // so MainActivity draws its first frame immediately without SurfaceSyncGroup timeouts.
+        viewModelScope.launch(Dispatchers.IO) {
+            val onWifi = networkDiscovery.isWifiConnected()
+            val localIp = networkDiscovery.getLocalIpv4Address() ?: "Wi-Fi not detected"
+            _uiState.update {
+                it.copy(
+                    localWifiIp = localIp,
+                    isWifiConnected = onWifi
+                )
+            }
+            val fingerprint = runCatching { adbCrypto.keyFingerprint }.getOrDefault("")
+            if (fingerprint.isNotEmpty()) {
+                _uiState.update { it.copy(adbKeyFingerprint = fingerprint) }
+            }
+        }
         viewModelScope.launch {
             preferencesRepository.selectedBrandFlow.collect { brandId ->
                 val brand = TvBrand.fromId(brandId)
@@ -126,7 +142,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         registerWifiAutoConnectObserver()
         viewModelScope.launch {
-            delay(500)
+            delay(800)
             if (preferencesRepository.configFlow.first().autoConnectEnabled) {
                 startDiscovery(autoConnect = true)
             }
@@ -181,25 +197,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startDiscovery(autoConnect: Boolean = themeConfig.value.autoConnectEnabled) {
         discoveryJob?.cancel()
-        val onWifi = networkDiscovery.isWifiConnected()
-        val localIp = networkDiscovery.getLocalIpv4Address()
-        _uiState.update {
-            it.copy(
-                isWifiConnected = onWifi,
-                isScanning = onWifi,
-                discoveredTvs = emptyList(),
-                localWifiIp = localIp ?: "Not on Wi-Fi",
-                autoConnectStatus = if (!onWifi) "Connect phone to your TV's Wi-Fi first"
-                else if (autoConnect) "Auto-detecting TV on same Wi-Fi..." else ""
-            )
-        }
-        if (!onWifi) {
-            appendLog("Wi-Fi Guard", "Phone is not on Wi-Fi. Open Wi-Fi settings to connect.", isError = true)
-            return
-        }
-        appendLog("Auto-Discovery", "Scanning Wi-Fi subnet + mDNS (ADB & Wireless Pairing) for Android TVs...")
-
         discoveryJob = viewModelScope.launch {
+            val (onWifi, localIp) = withContext(Dispatchers.IO) {
+                networkDiscovery.isWifiConnected() to networkDiscovery.getLocalIpv4Address()
+            }
+            _uiState.update {
+                it.copy(
+                    isWifiConnected = onWifi,
+                    isScanning = onWifi,
+                    discoveredTvs = emptyList(),
+                    localWifiIp = localIp ?: "Not on Wi-Fi",
+                    autoConnectStatus = if (!onWifi) "Connect phone to your TV's Wi-Fi first"
+                    else if (autoConnect) "Auto-detecting TV on same Wi-Fi..." else ""
+                )
+            }
+            if (!onWifi) {
+                appendLog("Wi-Fi Guard", "Phone is not on Wi-Fi. Open Wi-Fi settings to connect.", isError = true)
+                return@launch
+            }
+            appendLog("Auto-Discovery", "Scanning Wi-Fi subnet + mDNS (ADB & Wireless Pairing) for Android TVs...")
+
             if (autoConnect && !autoConnectSuppressedByUser && _uiState.value.connectionStatus == ConnectionStatus.DISCONNECTED) {
                 val knownList = tvRepository.savedTvs.first()
                 val sameSubnetSaved = knownList.firstOrNull { saved ->

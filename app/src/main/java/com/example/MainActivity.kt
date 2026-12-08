@@ -144,8 +144,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SideEffect {
-                val useLightBars = themeConfig.surfaceMode == SurfaceMode.DAYLIGHT
+            val useLightBars = themeConfig.surfaceMode == SurfaceMode.DAYLIGHT
+            LaunchedEffect(useLightBars) {
                 enableEdgeToEdge(
                     statusBarStyle = if (useLightBars) {
                         SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
