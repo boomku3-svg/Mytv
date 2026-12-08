@@ -1,18 +1,25 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.adb.AdbClient
 import com.example.adb.AdbConnectResult
 import com.example.adb.AdbCrypto
 import com.example.adb.AdbKeyEvents
-import com.example.adb.DebloatExecutionSummary
-import com.example.adb.LauncherTakeoverResult
 import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
+import com.example.adb.TvProToolbox
+import com.example.ai.AiTvAction
+import com.example.ai.AiTvAutoPilot
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.MyTvDatabase
 import com.example.data.local.PendingRestoreTaskEntity
@@ -21,24 +28,30 @@ import com.example.data.local.RestoreSnapshotEntity
 import com.example.data.local.SavedTvEntity
 import com.example.data.local.TvRepository
 import com.example.data.model.AdbLogEntry
-import com.example.data.model.AppThemeAccent
-import com.example.data.model.AuditFinding
+import com.example.data.model.AiChatMessage
 import com.example.data.model.BootTarget
 import com.example.data.model.DebloatCategory
 import com.example.data.model.DebloatPackageRule
 import com.example.data.model.DiscoveredTv
 import com.example.data.model.InstalledTvApp
+import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvBrand
 import com.example.data.model.TvLauncherStyle
-import com.example.data.model.TvWallpaperPreset
+import com.example.ui.theme.ThemeCatalog
+import com.example.ui.theme.WallpaperCatalog
+import com.example.ui.theme.WallpaperItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,55 +61,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
-enum class ConnectionStatus {
-    DISCONNECTED,
-    CONNECTING,
-    AWAITING_TV_APPROVAL,
-    CONNECTED
-}
-
-data class TransferState(
-    val isTransferring: Boolean = false,
-    val fileName: String = "",
-    val progress: Float = 0f,
-    val lastRemotePath: String = "",
-    val isApk: Boolean = false,
-    val statusMessage: String = ""
-)
-
-data class MainUiState(
-    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val connectedTvName: String = "",
-    val connectedTvIp: String = "",
-    val connectedTvPort: Int = 5555,
-    val deviceBanner: String = "",
-    val adbKeyFingerprint: String = "",
-    val localWifiIp: String = "",
-    val isScanning: Boolean = false,
-    val scannedSubnet: String = "",
-    val discoveredTvs: List<DiscoveredTv> = emptyList(),
-    val selectedBrand: TvBrand = TvBrand.GOOGLE_TV,
-    val enabledRulePackages: Set<String> = DebloatCatalog.rulesForBrand(TvBrand.GOOGLE_TV)
-        .filter { it.category.defaultEnabled }
-        .map { it.packageName }
-        .toSet(),
-    val isBusy: Boolean = false,
-    val busyMessage: String = "",
-    val busyProgress: Float = 0f,
-    val lastDebloatSummary: DebloatExecutionSummary? = null,
-    val lastLauncherResult: LauncherTakeoverResult? = null,
-    val wifiTrapWarningVisible: Boolean = false,
-    val showUsbPowerWarning: Boolean = true,
-    val auditFindings: List<AuditFinding> = emptyList(),
-    val hasRunAudit: Boolean = false,
-    val installedTvApps: List<InstalledTvApp> = emptyList(),
-    val isLoadingTvApps: Boolean = false,
-    val remoteTouchpadMode: Boolean = false,
-    val transferState: TransferState = TransferState(),
-    val adbLogs: List<AdbLogEntry> = emptyList(),
-    val statusBanner: String? = null,
-    val isStatusError: Boolean = false
-)
+private const val TAG = "MainViewModel"
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -107,23 +72,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val adbCrypto = AdbCrypto(application)
     private val adbClient = AdbClient(adbCrypto)
     private val networkDiscovery = TvNetworkDiscovery(application)
-    private val debloatEngine = SafeDebloatEngine(
-        context = application,
-        adbClient = adbClient,
-        tvRepository = tvRepository,
-        preferencesRepository = preferencesRepository
-    )
+    private val debloatEngine = SafeDebloatEngine(application, adbClient, tvRepository, preferencesRepository)
+    private val proToolbox = TvProToolbox(application, adbClient, preferencesRepository)
+    private val aiAutoPilot = AiTvAutoPilot()
 
     private val logCounter = AtomicLong(1)
+    private val aiMsgCounter = AtomicLong(1)
     private val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.US)
     private var discoveryJob: Job? = null
+    private var autoConnectSuppressedByUser = false
+    private var autoConnectInFlight = false
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
 
     val themeConfig: StateFlow<ThemeAndLauncherConfig> = preferencesRepository.configFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = ThemeAndLauncherConfig()
-        )
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeAndLauncherConfig())
 
     val savedTvs: StateFlow<List<SavedTvEntity>> = tvRepository.savedTvs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -156,9 +118,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        registerWifiAutoConnectObserver()
+        viewModelScope.launch {
+            delay(500)
+            if (preferencesRepository.configFlow.first().autoConnectEnabled) {
+                startDiscovery(autoConnect = true)
+            }
+        }
     }
 
-    fun startDiscovery() {
+    private fun registerWifiAutoConnectObserver() {
+        runCatching {
+            val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val req = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    viewModelScope.launch {
+                        delay(700)
+                        val ip = networkDiscovery.getLocalIpv4Address()
+                        _uiState.update { it.copy(localWifiIp = ip ?: "Wi-Fi detected") }
+                        if (!autoConnectSuppressedByUser &&
+                            themeConfig.value.autoConnectEnabled &&
+                            _uiState.value.connectionStatus == ConnectionStatus.DISCONNECTED
+                        ) {
+                            startDiscovery(autoConnect = true)
+                        }
+                    }
+                }
+            }
+            cm.registerNetworkCallback(req, callback)
+            wifiCallback = callback
+        }.onFailure {
+            Log.w(TAG, "Wi-Fi auto-connect observer unavailable: ${it.message}")
+        }
+    }
+
+    fun startDiscovery(autoConnect: Boolean = themeConfig.value.autoConnectEnabled) {
         discoveryJob?.cancel()
         val localIp = networkDiscovery.getLocalIpv4Address()
         _uiState.update {
@@ -166,49 +163,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isScanning = true,
                 discoveredTvs = emptyList(),
                 localWifiIp = localIp ?: "Not on Wi-Fi",
-                statusBanner = null
+                autoConnectStatus = if (autoConnect) "Auto-detecting TV on same Wi-Fi..." else ""
             )
         }
-        appendLog("Discovery", "Starting mDNS (_adb._tcp, _adb-tls-connect._tcp) + port 5555 subnet scan...")
+        appendLog("Auto-Discovery", "Scanning Wi-Fi subnet + mDNS for Android TVs...")
 
         discoveryJob = viewModelScope.launch {
-            // Concurrent mDNS discovery
-            val mdnsJob = launch {
-                networkDiscovery.discoverViaMdns().collect { found ->
-                    addDiscoveredTv(found)
+            if (autoConnect && !autoConnectSuppressedByUser && _uiState.value.connectionStatus == ConnectionStatus.DISCONNECTED) {
+                val knownList = tvRepository.savedTvs.first()
+                val sameSubnetSaved = knownList.firstOrNull { saved ->
+                    localIp != null && saved.ipAddress.substringBeforeLast(".") == localIp.substringBeforeLast(".")
+                }
+                if (sameSubnetSaved != null && !autoConnectInFlight) {
+                    autoConnectInFlight = true
+                    _uiState.update { it.copy(autoConnectStatus = "Auto-connecting to ${sameSubnetSaved.friendlyName}...") }
+                    connectToTv(
+                        ipAddress = sameSubnetSaved.ipAddress,
+                        port = sameSubnetSaved.port,
+                        friendlyName = sameSubnetSaved.friendlyName,
+                        brand = TvBrand.fromId(sameSubnetSaved.brandId),
+                        isAuto = true
+                    )
                 }
             }
-            // Fast parallel subnet fallback scan
+
+            val mdnsJob = launch {
+                networkDiscovery.discoverViaMdns().collect { found ->
+                    addDiscoveredTv(found, autoConnect)
+                }
+            }
             val subnet = networkDiscovery.scanLocalSubnet(port = 5555) { found ->
-                addDiscoveredTv(found)
+                addDiscoveredTv(found, autoConnect)
             }
             _uiState.update {
                 it.copy(
                     isScanning = false,
-                    scannedSubnet = subnet ?: "No local Wi-Fi subnet detected"
+                    scannedSubnet = subnet ?: "No Wi-Fi subnet detected",
+                    autoConnectStatus = if (it.connectionStatus == ConnectionStatus.CONNECTED) {
+                        "Auto-connected to ${it.connectedTvName}"
+                    } else ""
                 )
             }
-            appendLog(
-                "Discovery Complete",
-                "Scanned ${subnet ?: "N/A"} — found ${_uiState.value.discoveredTvs.size} ADB endpoint(s)."
-            )
-            // Keep mDNS listening briefly only during scan; stop once subnet scan concludes
+            appendLog("Discovery Complete", "Scanned ${subnet ?: "N/A"} • Found ${_uiState.value.discoveredTvs.size} TV(s)")
             mdnsJob.cancel()
         }
     }
 
     fun stopDiscovery() {
         discoveryJob?.cancel()
-        _uiState.update { it.copy(isScanning = false) }
+        _uiState.update { it.copy(isScanning = false, autoConnectStatus = "") }
     }
 
-    private fun addDiscoveredTv(found: DiscoveredTv) {
+    private fun addDiscoveredTv(found: DiscoveredTv, allowAutoConnect: Boolean) {
         _uiState.update { state ->
-            if (state.discoveredTvs.any { it.ipAddress == found.ipAddress && it.port == found.port }) {
-                state
-            } else {
-                state.copy(discoveredTvs = state.discoveredTvs + found)
-            }
+            if (state.discoveredTvs.any { it.ipAddress == found.ipAddress && it.port == found.port }) state
+            else state.copy(discoveredTvs = state.discoveredTvs + found)
+        }
+        if (allowAutoConnect &&
+            !autoConnectSuppressedByUser &&
+            !autoConnectInFlight &&
+            themeConfig.value.autoConnectEnabled &&
+            _uiState.value.connectionStatus == ConnectionStatus.DISCONNECTED
+        ) {
+            autoConnectInFlight = true
+            _uiState.update { it.copy(autoConnectStatus = "TV detected (${found.ipAddress})! Auto-connecting...") }
+            connectToTv(found.ipAddress, found.port, found.name, isAuto = true)
         }
     }
 
@@ -216,18 +235,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ipAddress: String,
         port: Int = 5555,
         friendlyName: String = "",
-        brand: TvBrand = _uiState.value.selectedBrand
+        brand: TvBrand = _uiState.value.selectedBrand,
+        isAuto: Boolean = false
     ) {
         val cleanIp = ipAddress.trim()
         if (cleanIp.isBlank()) {
             showBanner("Enter a valid TV IP address (e.g. 192.168.1.42).", isError = true)
             return
         }
+        if (!isAuto) autoConnectSuppressedByUser = false
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     connectionStatus = ConnectionStatus.CONNECTING,
-                    statusBanner = "Connecting to $cleanIp:$port over Wi-Fi ADB...",
+                    statusBanner = if (isAuto) "Auto-connecting to $cleanIp:$port..." else "Connecting to $cleanIp:$port...",
                     isStatusError = false
                 )
             }
@@ -244,21 +265,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             )
+            autoConnectInFlight = false
 
             when (result) {
                 is AdbConnectResult.Connected -> {
+                    val detectedBrand = proToolbox.autoDetectTvBrand(::appendLog)
                     val tvLabel = friendlyName.ifBlank {
-                        extractModelFromBanner(result.banner) ?: "${brand.shortName} TV ($cleanIp)"
+                        extractModelFromBanner(result.banner) ?: "${detectedBrand.shortName} TV ($cleanIp)"
                     }
                     tvRepository.saveTv(
                         SavedTvEntity(
                             ipAddress = cleanIp,
                             port = port,
                             friendlyName = tvLabel,
-                            brandId = brand.id,
+                            brandId = detectedBrand.id,
                             lastConnectedAt = System.currentTimeMillis()
                         )
                     )
+                    selectBrand(detectedBrand)
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.CONNECTED,
@@ -266,12 +290,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             connectedTvPort = port,
                             connectedTvName = tvLabel,
                             deviceBanner = result.banner,
-                            statusBanner = "Connected to $tvLabel ($cleanIp:$port)",
+                            autoConnectStatus = "Connected to $tvLabel",
+                            statusBanner = "Connected to $tvLabel (${detectedBrand.shortName})",
                             isStatusError = false
                         )
                     }
                     appendLog("adb connect $cleanIp:$port", "Authorized • ${result.banner}")
                     refreshTvApps()
+                    refreshTelemetry()
+                    if (themeConfig.value.autoMaintainOnConnect) {
+                        proToolbox.deepTrimAllCaches(::appendLog)
+                        proToolbox.silenceTelemetryAndDropboxLogs(::appendLog)
+                    }
                 }
                 is AdbConnectResult.AwaitingTvApproval -> {
                     _uiState.update {
@@ -281,23 +311,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isStatusError = false
                         )
                     }
-                    appendLog("adb connect $cleanIp:$port", result.message, isError = false)
                 }
                 is AdbConnectResult.Failed -> {
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.DISCONNECTED,
-                            statusBanner = result.reason,
-                            isStatusError = true
+                            statusBanner = if (isAuto) null else result.reason,
+                            isStatusError = !isAuto
                         )
                     }
-                    appendLog("adb connect $cleanIp:$port", result.reason, isError = true)
+                    if (!isAuto) appendLog("adb connect $cleanIp:$port", result.reason, isError = true)
                 }
             }
         }
     }
 
     fun disconnectTv() {
+        autoConnectSuppressedByUser = true
         viewModelScope.launch {
             adbClient.disconnect()
             _uiState.update {
@@ -307,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     connectedTvName = "",
                     deviceBanner = "",
                     installedTvApps = emptyList(),
+                    autoConnectStatus = "",
                     statusBanner = "Disconnected from TV.",
                     isStatusError = false
                 )
@@ -316,27 +347,258 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeSavedTv(ipAddress: String) {
+        viewModelScope.launch { tvRepository.removeTv(ipAddress) }
+    }
+
+    // --- GEMINI AI TV AUTO-PILOT ---
+
+    fun sendAiCommand(prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isBlank() || _uiState.value.isAiThinking) return
+
+        val userMsg = AiChatMessage(id = aiMsgCounter.getAndIncrement(), isUser = true, text = trimmed)
+        _uiState.update {
+            it.copy(
+                aiMessages = it.aiMessages + userMsg,
+                isAiThinking = true,
+                aiStatusText = "AI is planning TV actions..."
+            )
+        }
+
         viewModelScope.launch {
-            tvRepository.removeTv(ipAddress)
+            try {
+                val state = _uiState.value
+                val cfg = themeConfig.value
+                val statusSummary = buildString {
+                    append(if (adbClient.isConnected) "Connected to ${state.connectedTvName} (${state.connectedTvIp}, Brand=${state.selectedBrand.displayName})" else "TV currently disconnected")
+                    append(" | Theme=${cfg.themeId} | CartoonUI=${cfg.cartoonUiEnabled} | Wallpaper=${cfg.wallpaperId} | Layout=${cfg.tvLauncherStyle.label}")
+                }
+                val plan = aiAutoPilot.planActions(
+                    userPrompt = trimmed,
+                    tvStatusSummary = statusSummary,
+                    onStreamProgress = { msg -> _uiState.update { it.copy(aiStatusText = msg) } }
+                )
+
+                val executedBadges = mutableListOf<String>()
+                for (action in plan.actions) {
+                    _uiState.update { it.copy(aiStatusText = "Executing ${action.type}...") }
+                    val badge = executeAiAction(action)
+                    if (badge.isNotBlank()) executedBadges.add(badge)
+                }
+
+                val aiReply = AiChatMessage(
+                    id = aiMsgCounter.getAndIncrement(),
+                    isUser = false,
+                    text = plan.reply,
+                    executedActions = executedBadges
+                )
+                _uiState.update {
+                    it.copy(
+                        aiMessages = it.aiMessages + aiReply,
+                        isAiThinking = false,
+                        aiStatusText = ""
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI Auto-Pilot timed out", e)
+                appendAiError("Gemini AI timed out after fallback attempt. Please check your internet connection and try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI Auto-Pilot failed", e)
+                appendAiError(e.localizedMessage ?: "Gemini AI failed to process request.")
+            }
         }
     }
 
-    // --- DEBLOAT & SAFETY ENGINE ---
+    private fun appendAiError(message: String) {
+        val errMsg = AiChatMessage(
+            id = aiMsgCounter.getAndIncrement(),
+            isUser = false,
+            text = message,
+            isError = true
+        )
+        _uiState.update {
+            it.copy(
+                aiMessages = it.aiMessages + errMsg,
+                isAiThinking = false,
+                aiStatusText = "",
+                statusBanner = message,
+                isStatusError = true
+            )
+        }
+    }
+
+    private suspend fun executeAiAction(action: AiTvAction): String {
+        val connected = adbClient.isConnected
+        return when (action.type) {
+            "INSTALL_WALLPAPER" -> {
+                val wp = WallpaperCatalog.findBestMatch(action.value)
+                preferencesRepository.setWallpaperId(wp.id)
+                if (connected) {
+                    val ok = proToolbox.pushWallpaperItemToTv(wp, themeConfig.value, {}, ::appendLog)
+                    if (ok) "Installed ${wp.name} on TV" else "Selected ${wp.name} (TV push failed)"
+                } else {
+                    "Selected ${wp.name} (Connect TV to push)"
+                }
+            }
+            "SET_THEME" -> {
+                val preset = ThemeCatalog.findBestMatch(action.value)
+                preferencesRepository.setThemeId(preset.id)
+                if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(themeId = preset.id), ::appendLog)
+                "Theme → ${preset.name}"
+            }
+            "TOGGLE_CARTOON_UI" -> {
+                val enabled = action.value.equals("true", true) || action.value.equals("on", true)
+                preferencesRepository.setCartoonUiEnabled(enabled)
+                if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(cartoonUiEnabled = enabled), ::appendLog)
+                if (enabled) "Cartoon UI ON" else "Sleek OLED UI ON"
+            }
+            "SET_LAUNCHER_STYLE" -> {
+                val style = TvLauncherStyle.fromId(action.value.lowercase())
+                preferencesRepository.setTvLauncherStyle(style)
+                if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
+                "Layout → ${style.label}"
+            }
+            "INSTALL_MYTV_LAUNCHER" -> {
+                if (!connected) return "Connect TV to install launcher"
+                val res = debloatEngine.pushAndActivateMyTvLauncher(themeConfig.value, false, { _, _ -> }, ::appendLog)
+                if (res.success) "My TV Launcher Installed" else "Launcher Install Failed"
+            }
+            "DEBLOAT_TV" -> {
+                if (!connected) return "Connect TV to debloat"
+                val rules = getSelectedDebloatRules().filterNot { it.isWifiSetupTrap }
+                val summary = debloatEngine.executeSafeDebloat(
+                    _uiState.value.connectedTvIp, _uiState.value.connectedTvName, _uiState.value.selectedBrand,
+                    rules, { _, _ -> }, ::appendLog
+                )
+                "Cleaned ${summary.disabledCount} bloat apps (+${summary.ramFreedMb}MB RAM)"
+            }
+            "TRIM_CACHE" -> {
+                if (!connected) return "Connect TV to trim cache"
+                proToolbox.deepTrimAllCaches(::appendLog)
+                "Deep Cache Cleaned"
+            }
+            "CLEAN_ORPHAN_APKS" -> {
+                if (!connected) return "Connect TV to clean APKs"
+                proToolbox.cleanOrphanApksAndResiduals(::appendLog)
+                "Orphan APKs Cleaned"
+            }
+            "SET_PRIVATE_DNS" -> {
+                val preset = PrivateDnsPreset.fromId(action.value.lowercase())
+                _uiState.update { it.copy(activeDnsPreset = preset) }
+                if (!connected) return "Connect TV for ${preset.label}"
+                proToolbox.setPrivateDns(preset, ::appendLog)
+                "DNS → ${preset.label}"
+            }
+            "SET_ANIMATION_SPEED" -> {
+                val scale = action.value.toFloatOrNull() ?: 0.25f
+                if (!connected) return "Connect TV for ${scale}x speed"
+                proToolbox.setAnimationSpeed(scale, ::appendLog)
+                "TV Speed → ${scale}x"
+            }
+            "SET_APPS_ONLY_MODE" -> {
+                val on = action.value.equals("true", true)
+                if (!connected) return "Connect TV for Apps-Only"
+                proToolbox.setGoogleTvAppsOnlyMode(on, ::appendLog)
+                if (on) "Apps-Only Mode ON" else "Apps-Only Mode OFF"
+            }
+            "SET_DPI" -> {
+                val dpi = action.value.toIntOrNull()
+                if (!connected) return "Connect TV for DPI"
+                proToolbox.setDisplayDpi(dpi, ::appendLog)
+                if (dpi == null) "DPI Reset" else "DPI → $dpi"
+            }
+            "OPEN_APP" -> {
+                if (!connected) return "Connect TV to launch ${action.value}"
+                val pkg = resolveCommonTvAppPackage(action.value)
+                adbClient.shell("monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $pkg 1")
+                "Opened ${action.value}"
+            }
+            "OPEN_URL" -> {
+                if (!connected) return "Connect TV to cast URL"
+                proToolbox.openUrlOnTv(action.value, ::appendLog)
+                "Cast URL to TV"
+            }
+            "REMOTE_KEY" -> {
+                if (!connected) return "Connect TV for ${action.value}"
+                val code = mapRemoteKeyName(action.value)
+                adbClient.shell("input keyevent $code")
+                "Pressed ${action.value}"
+            }
+            "RUN_MACRO" -> {
+                if (!connected) return "Connect TV for macro"
+                proToolbox.runMacro(action.value.lowercase(), ::appendLog)
+            }
+            "TOGGLE_KIDS_MODE" -> {
+                val on = action.value.equals("true", true)
+                val pin = action.extra.takeIf { it.length == 4 && it.all(Char::isDigit) }
+                preferencesRepository.setKidsMode(on, pin)
+                if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(kidsModeEnabled = on, parentalPin = pin ?: themeConfig.value.parentalPin), ::appendLog)
+                if (on) "Kids Mode ON" else "Kids Mode OFF"
+            }
+            "TAKE_SCREENSHOT" -> {
+                if (!connected) return "Connect TV for screenshot"
+                val bytes = proToolbox.captureAndPullScreenshot(::appendLog).getOrNull()
+                if (bytes != null) {
+                    _uiState.update { it.copy(tvScreenshotBytes = bytes) }
+                    "TV Screenshot Captured"
+                } else "Screenshot Failed"
+            }
+            "REFRESH_TELEMETRY" -> {
+                if (!connected) return "Connect TV for stats"
+                val t = proToolbox.collectLiveTelemetry(::appendLog)
+                _uiState.update { it.copy(telemetry = t) }
+                "TV Health ${t.healthScore}/100"
+            }
+            "SCAN_AND_CONNECT_TV" -> {
+                startDiscovery(autoConnect = true)
+                "Auto-Scanning Wi-Fi for TV"
+            }
+            else -> ""
+        }
+    }
+
+    private fun resolveCommonTvAppPackage(nameOrPkg: String): String {
+        val lower = nameOrPkg.lowercase().trim()
+        if (lower.contains(".")) return lower
+        return when {
+            "youtube" in lower -> "com.google.android.youtube.tv"
+            "netflix" in lower -> "com.netflix.ninja"
+            "prime" in lower || "amazon" in lower -> "com.amazon.amazonvideo.livingroom"
+            "hotstar" in lower || "disney" in lower -> "in.startv.hotstar"
+            "spotify" in lower -> "com.spotify.tv.android"
+            "plex" in lower -> "com.plexapp.android"
+            "kodi" in lower -> "org.xbmc.kodi"
+            "settings" in lower -> "com.android.tv.settings"
+            "play store" in lower -> "com.android.vending"
+            else -> lower
+        }
+    }
+
+    private fun mapRemoteKeyName(name: String): Int = when (name.uppercase().trim()) {
+        "HOME" -> AdbKeyEvents.KEYCODE_HOME
+        "BACK" -> AdbKeyEvents.KEYCODE_BACK
+        "VOL_UP", "VOLUME_UP" -> AdbKeyEvents.KEYCODE_VOLUME_UP
+        "VOL_DOWN", "VOLUME_DOWN" -> AdbKeyEvents.KEYCODE_VOLUME_DOWN
+        "MUTE" -> AdbKeyEvents.KEYCODE_VOLUME_MUTE
+        "POWER" -> AdbKeyEvents.KEYCODE_POWER
+        "PLAY", "PAUSE", "PLAY_PAUSE" -> AdbKeyEvents.KEYCODE_MEDIA_PLAY_PAUSE
+        "HDMI_1", "HDMI1" -> AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_1
+        "HDMI_2", "HDMI2" -> AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_2
+        "HDMI_3", "HDMI3" -> AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_3
+        else -> AdbKeyEvents.KEYCODE_DPAD_CENTER
+    }
+
+    // --- DEBLOAT & PRO OPTIMIZER ---
 
     fun selectBrand(brand: TvBrand) {
         val defaultPackages = DebloatCatalog.rulesForBrand(brand)
             .filter { it.category.defaultEnabled }
             .map { it.packageName }
             .toSet()
-        _uiState.update {
-            it.copy(
-                selectedBrand = brand,
-                enabledRulePackages = defaultPackages
-            )
-        }
-        viewModelScope.launch {
-            preferencesRepository.setSelectedBrand(brand.id)
-        }
+        _uiState.update { it.copy(selectedBrand = brand, enabledRulePackages = defaultPackages) }
+        viewModelScope.launch { preferencesRepository.setSelectedBrand(brand.id) }
     }
 
     fun toggleCategory(category: DebloatCategory, enabled: Boolean) {
@@ -369,62 +631,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Select at least one package category to optimize.", isError = true)
             return
         }
-        val includesWifiTrap = selectedRules.any { it.isWifiSetupTrap }
-        if (includesWifiTrap) {
+        if (selectedRules.any { it.isWifiSetupTrap }) {
             viewModelScope.launch {
-                val trapDetected = debloatEngine.detectWifiSetupTrap(::appendLog)
-                if (trapDetected) {
+                if (debloatEngine.detectWifiSetupTrap(::appendLog)) {
                     _uiState.update { it.copy(wifiTrapWarningVisible = true) }
-                    return@launch
+                } else {
+                    runSafeOptimizationInternal(selectedRules)
                 }
-                runSafeOptimizationInternal(selectedRules)
             }
         } else {
             viewModelScope.launch { runSafeOptimizationInternal(selectedRules) }
         }
     }
 
-    fun dismissWifiTrapWarning() {
-        _uiState.update { it.copy(wifiTrapWarningVisible = false) }
-    }
+    fun dismissWifiTrapWarning() { _uiState.update { it.copy(wifiTrapWarningVisible = false) } }
 
     fun confirmOptimizeSkippingWifiTrap() {
         _uiState.update { it.copy(wifiTrapWarningVisible = false) }
         val safeRules = getSelectedDebloatRules().filterNot { it.isWifiSetupTrap }
-        if (safeRules.isEmpty()) return
-        viewModelScope.launch { runSafeOptimizationInternal(safeRules) }
+        if (safeRules.isNotEmpty()) viewModelScope.launch { runSafeOptimizationInternal(safeRules) }
     }
 
     fun confirmOptimizeIncludingWifiTrap() {
         _uiState.update { it.copy(wifiTrapWarningVisible = false) }
-        val rules = getSelectedDebloatRules()
-        viewModelScope.launch { runSafeOptimizationInternal(rules) }
+        viewModelScope.launch { runSafeOptimizationInternal(getSelectedDebloatRules()) }
     }
 
     private suspend fun runSafeOptimizationInternal(selectedRules: List<DebloatPackageRule>) {
         val state = _uiState.value
         _uiState.update { it.copy(isBusy = true, busyMessage = "Starting safe debloat...", busyProgress = 0.05f) }
         val summary = debloatEngine.executeSafeDebloat(
-            tvIp = state.connectedTvIp,
-            tvName = state.connectedTvName,
-            brand = state.selectedBrand,
-            selectedRules = selectedRules,
-            onProgress = { msg, pct ->
-                _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) }
-            },
+            state.connectedTvIp, state.connectedTvName, state.selectedBrand, selectedRules,
+            onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
             onLog = ::appendLog
         )
         _uiState.update {
             it.copy(
-                isBusy = false,
-                busyMessage = "",
-                busyProgress = 0f,
-                lastDebloatSummary = summary,
+                isBusy = false, busyMessage = "", busyProgress = 0f, lastDebloatSummary = summary,
                 statusBanner = "Backup #${summary.snapshotId} saved • Disabled ${summary.disabledCount} package(s) (~${summary.ramFreedMb} MB RAM freed).",
                 isStatusError = false
             )
         }
         refreshTvApps()
+        refreshTelemetry()
     }
 
     fun undoEverythingRestore(snapshot: RestoreSnapshotEntity) {
@@ -432,23 +681,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyMessage = "Restoring TV packages...", busyProgress = 0.1f) }
             val (restored, remaining) = debloatEngine.undoEverythingResumable(
-                tvIp = _uiState.value.connectedTvIp,
-                snapshot = snapshot,
-                onProgress = { msg, pct ->
-                    _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) }
-                },
+                _uiState.value.connectedTvIp, snapshot,
+                onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
                 onLog = ::appendLog
             )
             _uiState.update {
                 it.copy(
-                    isBusy = false,
-                    busyMessage = "",
-                    busyProgress = 0f,
-                    statusBanner = if (remaining == 0) {
-                        "Undo complete! Re-enabled $restored package(s) and restored stock launcher."
-                    } else {
-                        "Wi-Fi dropped after restoring $restored package(s). $remaining task(s) saved in resumable queue — reconnect to finish."
-                    },
+                    isBusy = false, busyMessage = "", busyProgress = 0f,
+                    statusBanner = if (remaining == 0) "Undo complete! Re-enabled $restored package(s)." else "Restored $restored • $remaining queued for resume.",
                     isStatusError = remaining > 0
                 )
             }
@@ -459,24 +699,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runPostUpdateAudit() {
         if (!ensureConnected()) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Auditing TV for post-OTA changes...", busyProgress = 0.4f) }
-            val findings = debloatEngine.auditAfterOtaUpdate(
-                tvIp = _uiState.value.connectedTvIp,
-                brand = _uiState.value.selectedBrand,
-                onLog = ::appendLog
-            )
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Auditing TV after OTA...", busyProgress = 0.4f) }
+            val findings = debloatEngine.auditAfterOtaUpdate(_uiState.value.connectedTvIp, _uiState.value.selectedBrand, ::appendLog)
             _uiState.update {
                 it.copy(
-                    isBusy = false,
-                    busyMessage = "",
-                    busyProgress = 0f,
-                    auditFindings = findings,
-                    hasRunAudit = true,
-                    statusBanner = if (findings.isEmpty()) {
-                        "Check My TV passed! Zero re-enabled bloatware or launcher reverts detected."
-                    } else {
-                        "Audit found ${findings.size} item(s) to clean up on your TV."
-                    },
+                    isBusy = false, busyMessage = "", busyProgress = 0f, auditFindings = findings, hasRunAudit = true,
+                    statusBanner = if (findings.isEmpty()) "Check My TV passed! Zero bloatware re-enabled." else "Audit found ${findings.size} item(s) to clean.",
                     isStatusError = false
                 )
             }
@@ -486,31 +714,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun disableAdbDebuggingForUsbPower() {
         if (!ensureConnected()) return
         viewModelScope.launch {
-            val ok = debloatEngine.disableAdbDebuggingForUsbPower(::appendLog)
-            if (ok) {
+            if (debloatEngine.disableAdbDebuggingForUsbPower(::appendLog)) {
                 adbClient.disconnect()
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = ConnectionStatus.DISCONNECTED,
-                        showUsbPowerWarning = false,
-                        statusBanner = "USB Debugging turned off on TV to restore full USB port power."
-                    )
-                }
+                _uiState.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED, showUsbPowerWarning = false, statusBanner = "USB Debugging disabled to restore TV USB port power.") }
             }
         }
     }
 
-    // --- VIRTUAL REMOTE & KEYBOARD ---
+    // --- PRO TOOLBOX ACTIONS ---
+
+    fun deepTrimCache() = runProAction("Deep Cache Cleaner") {
+        proToolbox.deepTrimAllCaches(::appendLog)
+        refreshTelemetry()
+        "All TV app caches trimmed!"
+    }
+
+    fun cleanOrphanApks() = runProAction("Orphan APK Cleaner") {
+        proToolbox.cleanOrphanApksAndResiduals(::appendLog)
+        "Cleaned leftover installer APKs!"
+    }
+
+    fun killRetailDemo() = runProAction("Retail Demo Killer") {
+        proToolbox.killRetailDemoMode(::appendLog)
+        "Disabled retail/shop demo mode!"
+    }
+
+    fun setGoogleTvAppsOnly(enabled: Boolean) = runProAction("Google TV Apps-Only") {
+        proToolbox.setGoogleTvAppsOnlyMode(enabled, ::appendLog)
+        if (enabled) "Google TV Apps-Only Mode enabled!" else "Google TV Apps-Only Mode disabled."
+    }
+
+    fun silenceDropboxLogs() = runProAction("Telemetry Silencer") {
+        proToolbox.silenceTelemetryAndDropboxLogs(::appendLog)
+        "Crash & Dropbox logs silenced!"
+    }
+
+    fun blockHeavyWakelocks() = runProAction("Wakelock Blocker") {
+        val targets = listOf("com.amazon.amazonvideo.livingroom", "in.startv.hotstar", "com.google.android.katniss", "com.xiaomi.mitv.appstore")
+        val count = proToolbox.blockBackgroundWakelocks(targets, ::appendLog)
+        "Blocked background autostart on $count heavy app(s)!"
+    }
+
+    fun setAnimationSpeed(scale: Float) = runProAction("Animation Speed") {
+        proToolbox.setAnimationSpeed(scale, ::appendLog)
+        "TV animation speed set to ${scale}x!"
+    }
+
+    fun setDisplayDpi(dpi: Int?) = runProAction("Display DPI") {
+        proToolbox.setDisplayDpi(dpi, ::appendLog)
+        if (dpi == null) "Display DPI reset to default!" else "Display DPI set to $dpi!"
+    }
+
+    fun setOverscan(px: Int) = runProAction("Overscan Calibration") {
+        proToolbox.setOverscanMargin(px, ::appendLog)
+        if (px == 0) "Overscan reset!" else "Overscan adjusted by ${px}px!"
+    }
+
+    fun setSleepTimer(minutes: Int) = runProAction("Sleep Timer") {
+        proToolbox.setSleepTimeoutMinutes(minutes, ::appendLog)
+        if (minutes <= 0) "Keep-Awake enabled!" else "TV sleep timer set to ${minutes}m!"
+    }
+
+    fun setBackgroundProcessLimit(limit: Int) = runProAction("BG Process Cap") {
+        proToolbox.setBackgroundProcessLimit(limit, ::appendLog)
+        "Background process limit capped at $limit!"
+    }
+
+    fun grantSpecialPermissions(pkg: String) = runProAction("Grant Permissions") {
+        proToolbox.grantSpecialPermissions(pkg, ::appendLog)
+        "Granted Overlay, Write Settings & Storage to $pkg!"
+    }
+
+    fun setPrivateDns(preset: PrivateDnsPreset) {
+        _uiState.update { it.copy(activeDnsPreset = preset) }
+        if (!ensureConnected()) return
+        runProAction("Private DNS") {
+            proToolbox.setPrivateDns(preset, ::appendLog)
+            refreshTelemetry()
+            "Private DNS switched to ${preset.label}!"
+        }
+    }
+
+    fun castUrlToTv(url: String) = runProAction("Cast URL") {
+        proToolbox.openUrlOnTv(url, ::appendLog)
+        "Opened URL on TV!"
+    }
+
+    fun runMacro(macroId: String) = runProAction("Macro") {
+        val msg = proToolbox.runMacro(macroId, ::appendLog)
+        refreshTelemetry()
+        msg
+    }
+
+    fun killForegroundApp() = runProAction("Kill Switch") {
+        val killed = proToolbox.killForegroundApp(::appendLog)
+        if (killed != null) "Force-stopped frozen app ($killed)!" else "No foreground app detected."
+    }
+
+    fun injectAirMouseTap(normX: Float, normY: Float) {
+        if (!adbClient.isConnected) return
+        viewModelScope.launch { proToolbox.injectAirMouseTap(normX, normY, ::appendLog) }
+    }
+
+    fun captureTvScreenshot() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCapturingScreenshot = true) }
+            val res = proToolbox.captureAndPullScreenshot(::appendLog)
+            _uiState.update {
+                it.copy(
+                    isCapturingScreenshot = false,
+                    tvScreenshotBytes = res.getOrNull(),
+                    statusBanner = if (res.isSuccess) "TV screenshot captured!" else "Screenshot failed: ${res.exceptionOrNull()?.message}",
+                    isStatusError = res.isFailure
+                )
+            }
+        }
+    }
+
+    fun dismissScreenshot() { _uiState.update { it.copy(tvScreenshotBytes = null) } }
+
+    fun refreshTelemetry() {
+        if (!adbClient.isConnected) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTelemetry = true) }
+            val t = proToolbox.collectLiveTelemetry(::appendLog)
+            _uiState.update { it.copy(telemetry = t, isLoadingTelemetry = false) }
+        }
+    }
+
+    fun runCustomAdbShell(command: String) {
+        if (!ensureConnected() || command.isBlank()) return
+        viewModelScope.launch {
+            val res = adbClient.shell(command.trim())
+            val out = res.output.ifBlank { res.errorMessage ?: "(no output)" }
+            appendLog(command.trim(), out.take(220), !res.success)
+            _uiState.update { it.copy(customShellOutput = "$ $command\n$out") }
+        }
+    }
+
+    fun sendWakeOnLan(macAddress: String) {
+        viewModelScope.launch {
+            val res = AdbKeyEvents.sendWakeOnLan(macAddress)
+            appendLog("Wake-on-LAN $macAddress", if (res.isSuccess) "Magic packet broadcast!" else (res.exceptionOrNull()?.message ?: "Failed"), res.isFailure)
+            showBanner(if (res.isSuccess) "Wake-on-LAN Magic Packet sent to $macAddress!" else (res.exceptionOrNull()?.message ?: "Invalid MAC"), res.isFailure)
+        }
+    }
+
+    private fun runProAction(name: String, block: suspend () -> String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            runCatching { block() }
+                .onSuccess { msg -> showBanner(msg, isError = false) }
+                .onFailure { err ->
+                    appendLog(name, err.message ?: "Error", true)
+                    showBanner(err.message ?: "$name failed", isError = true)
+                }
+        }
+    }
+
+    // --- REMOTE, FILES & SPLIT APK ---
 
     fun sendRemoteKey(keyCode: Int, label: String = "KEY_$keyCode") {
         if (!ensureConnected()) return
         viewModelScope.launch {
             val res = adbClient.shell("input keyevent $keyCode")
-            if (!res.success) {
-                showBanner("Remote key failed: ${res.errorMessage}", isError = true)
-            } else {
-                appendLog("input keyevent $keyCode ($label)", "OK")
-            }
+            if (!res.success) showBanner("Remote key failed: ${res.errorMessage}", true)
+            else appendLog("input keyevent $keyCode ($label)", "OK")
         }
     }
 
@@ -522,114 +892,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val escaped = AdbKeyEvents.escapeForInputText(trimmed)
             val res = adbClient.shell("input text \"$escaped\"")
             appendLog("input text", if (res.success) "Sent ${trimmed.length} char(s)" else (res.errorMessage ?: "Failed"), !res.success)
-            if (!res.success) showBanner("Could not send text to TV.", isError = true)
         }
     }
 
-    fun toggleTouchpadMode() {
-        _uiState.update { it.copy(remoteTouchpadMode = !it.remoteTouchpadMode) }
+    fun setRemoteInputMode(mode: RemoteInputMode) {
+        _uiState.update { it.copy(remoteInputMode = mode) }
     }
 
-    // --- WIRELESS FILE SENDER & TV APP MANAGER ---
-
-    fun pushFileToTv(uri: Uri, isCustomWallpaper: Boolean = false, autoInstallApk: Boolean = false) {
+    fun pushFileToTv(uri: Uri, isCustomWallpaper: Boolean = false, autoInstallApk: Boolean = false, allowDowngrade: Boolean = false) {
         if (!ensureConnected()) return
         viewModelScope.launch {
             val context = getApplication<Application>()
             val resolvedName = resolveFileName(uri) ?: if (isCustomWallpaper) "wallpaper.jpg" else "transfer_file.bin"
-            val isApk = resolvedName.endsWith(".apk", ignoreCase = true)
-            val remotePath = if (isCustomWallpaper) {
-                "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg"
-            } else {
-                "${SafeDebloatEngine.TV_MYTV_DIR}/${resolvedName.replace(" ", "_")}"
-            }
-
-            _uiState.update {
-                it.copy(
-                    transferState = TransferState(
-                        isTransferring = true,
-                        fileName = resolvedName,
-                        progress = 0.02f,
-                        lastRemotePath = remotePath,
-                        isApk = isApk,
-                        statusMessage = "Preparing $remotePath..."
-                    )
+            val isSplitBundle = resolvedName.endsWith(".xapk", true) || resolvedName.endsWith(".apks", true) || resolvedName.endsWith(".apkm", true)
+            if (isSplitBundle) {
+                _uiState.update { it.copy(transferState = TransferState(true, resolvedName, 0.05f, "", true, "Installing split APK bundle...")) }
+                val res = proToolbox.installSplitApkBundle(
+                    uri = uri,
+                    onProgress = { msg, pct -> _uiState.update { s -> s.copy(transferState = s.transferState.copy(progress = pct, statusMessage = msg)) } },
+                    onLog = ::appendLog
                 )
+                _uiState.update {
+                    it.copy(
+                        transferState = TransferState(false, resolvedName, 1f, "", true, res.getOrElse { e -> e.message ?: "Failed" }),
+                        statusBanner = res.getOrElse { e -> "Split APK failed: ${e.message}" },
+                        isStatusError = res.isFailure
+                    )
+                }
+                if (res.isSuccess) refreshTvApps()
+                return@launch
             }
 
+            val isApk = resolvedName.endsWith(".apk", ignoreCase = true)
+            val remotePath = if (isCustomWallpaper) "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg"
+            else "${SafeDebloatEngine.TV_MYTV_DIR}/${resolvedName.replace(" ", "_")}"
+
+            _uiState.update { it.copy(transferState = TransferState(true, resolvedName, 0.02f, remotePath, isApk, "Sending $resolvedName...")) }
             adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
 
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val fileSize = resolveFileSize(uri)
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        adbClient.pushStream(
-                            inputStream = stream,
-                            totalBytes = fileSize,
-                            remotePath = remotePath,
-                            onProgress = { pct ->
-                                _uiState.update { s ->
-                                    s.copy(transferState = s.transferState.copy(progress = pct, statusMessage = "Sending ${(pct * 100).toInt()}%..."))
-                                }
-                            }
-                        ).getOrThrow()
-                    } ?: error("Unable to open selected file stream")
+                        adbClient.pushStream(stream, fileSize, remotePath) { pct ->
+                            _uiState.update { s -> s.copy(transferState = s.transferState.copy(progress = pct, statusMessage = "Sending ${(pct * 100).toInt()}%...")) }
+                        }.getOrThrow()
+                    } ?: error("Unable to open selected file")
                 }
             }
 
             if (result.isSuccess) {
-                appendLog("adb push $remotePath", "Transferred $resolvedName successfully")
+                appendLog("adb push $remotePath", "Transferred $resolvedName")
                 if (isCustomWallpaper) {
-                    preferencesRepository.setWallpaperPreset(TvWallpaperPreset.CUSTOM_PHOTO, remotePath)
-                    debloatEngine.syncConfigToTv(themeConfig.value.copy(wallpaperPreset = TvWallpaperPreset.CUSTOM_PHOTO, customWallpaperPath = remotePath), ::appendLog)
+                    preferencesRepository.setWallpaperId("custom_photo", remotePath)
+                    debloatEngine.syncConfigToTv(themeConfig.value.copy(wallpaperId = "custom_photo", customWallpaperPath = remotePath), ::appendLog)
                 }
                 if (autoInstallApk && isApk) {
-                    installRemoteApk(remotePath)
+                    installRemoteApk(remotePath, allowDowngrade)
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            transferState = TransferState(
-                                isTransferring = false,
-                                fileName = resolvedName,
-                                progress = 1f,
-                                lastRemotePath = remotePath,
-                                isApk = isApk,
-                                statusMessage = "Saved to $remotePath on TV!"
-                            ),
-                            statusBanner = "Transferred $resolvedName to TV ($remotePath)"
-                        )
-                    }
+                    _uiState.update { it.copy(transferState = TransferState(false, resolvedName, 1f, remotePath, isApk, "Saved to $remotePath!"), statusBanner = "Sent $resolvedName to TV!") }
                 }
             } else {
-                val err = result.exceptionOrNull()?.message ?: "File push failed"
-                appendLog("adb push $remotePath", err, isError = true)
-                _uiState.update {
-                    it.copy(
-                        transferState = TransferState(isTransferring = false, statusMessage = err),
-                        statusBanner = err,
-                        isStatusError = true
-                    )
-                }
+                val err = result.exceptionOrNull()?.message ?: "Push failed"
+                _uiState.update { it.copy(transferState = TransferState(false, statusMessage = err), statusBanner = err, isStatusError = true) }
             }
         }
     }
 
-    fun installRemoteApk(remoteApkPath: String) {
+    fun installRemoteApk(remoteApkPath: String, allowDowngrade: Boolean = false) {
         if (!ensureConnected()) return
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(transferState = it.transferState.copy(isTransferring = true, statusMessage = "Installing APK on TV..."))
+            _uiState.update { it.copy(transferState = it.transferState.copy(isTransferring = true, statusMessage = "Installing APK on TV...")) }
+            val ok = if (allowDowngrade) {
+                proToolbox.installDowngradeApk(remoteApkPath, ::appendLog)
+            } else {
+                val res = adbClient.shell("pm install -r \"$remoteApkPath\"")
+                appendLog("pm install -r $remoteApkPath", res.output.ifBlank { res.errorMessage ?: "Done" }, !res.success)
+                res.success && res.output.contains("Success", ignoreCase = true)
             }
-            val res = adbClient.shell("pm install -r \"$remoteApkPath\"")
-            appendLog("pm install -r $remoteApkPath", res.output.ifBlank { res.errorMessage ?: "Done" }, !res.success)
-            val ok = res.success && res.output.contains("Success", ignoreCase = true)
             _uiState.update {
                 it.copy(
-                    transferState = it.transferState.copy(
-                        isTransferring = false,
-                        statusMessage = if (ok) "APK installed on TV!" else "Install result: ${res.output.ifBlank { res.errorMessage }}"
-                    ),
-                    statusBanner = if (ok) "Installed APK on TV successfully!" else "Install output: ${res.output}",
+                    transferState = it.transferState.copy(isTransferring = false, statusMessage = if (ok) "APK installed on TV!" else "Install failed — check logs"),
+                    statusBanner = if (ok) "APK installed on TV!" else "APK install failed",
                     isStatusError = !ok
                 )
             }
@@ -646,28 +990,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun launchTvApp(packageName: String) {
-        if (!ensureConnected()) return
-        viewModelScope.launch {
-            val res = adbClient.shell("monkey -p $packageName -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $packageName 1")
-            appendLog("launch $packageName", res.output.take(100), !res.success)
-            showBanner("Launched $packageName on TV", isError = !res.success)
-        }
+    fun launchTvApp(packageName: String) = runProAction("Launch App") {
+        adbClient.shell("monkey -p $packageName -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $packageName 1")
+        "Launched $packageName on TV"
     }
 
-    fun forceStopTvApp(packageName: String) {
-        if (!ensureConnected()) return
-        viewModelScope.launch {
-            val res = adbClient.shell("am force-stop $packageName")
-            appendLog("am force-stop $packageName", res.output.ifBlank { "Stopped" }, !res.success)
-            showBanner("Force-stopped $packageName", isError = !res.success)
-        }
+    fun forceStopTvApp(packageName: String) = runProAction("Force Stop") {
+        adbClient.shell("am force-stop $packageName")
+        "Force-stopped $packageName"
     }
 
     fun toggleTvAppEnabled(app: InstalledTvApp) {
         if (!ensureConnected()) return
         if (app.isEnabled && DebloatCatalog.isProtectedPackage(app.packageName)) {
-            showBanner("Anti-Brick Shield protects ${app.packageName} from being disabled.", isError = true)
+            showBanner("Anti-Brick Shield protects ${app.packageName}.", isError = true)
             return
         }
         viewModelScope.launch {
@@ -678,40 +1014,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- THEME STUDIO & TV LAUNCHER TAKEOVER ---
+    // --- 54 THEMES, 54 WALLPAPERS & LAUNCHER STUDIO ---
 
-    fun setAccent(accent: AppThemeAccent) {
+    fun setThemeId(themeId: String) {
         viewModelScope.launch {
-            preferencesRepository.setAccent(accent)
-            if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(accent = accent), ::appendLog)
-            }
+            preferencesRepository.setThemeId(themeId)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(themeId = themeId), ::appendLog)
         }
     }
 
     fun setSurfaceMode(mode: SurfaceMode) {
         viewModelScope.launch {
             preferencesRepository.setSurfaceMode(mode)
-            if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(surfaceMode = mode), ::appendLog)
-            }
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(surfaceMode = mode, cartoonUiEnabled = mode == SurfaceMode.CARTOON_POP), ::appendLog)
+        }
+    }
+
+    fun setCartoonUiEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setCartoonUiEnabled(enabled)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(cartoonUiEnabled = enabled), ::appendLog)
         }
     }
 
     fun setTvLauncherStyle(style: TvLauncherStyle) {
         viewModelScope.launch {
             preferencesRepository.setTvLauncherStyle(style)
-            if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
-            }
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
         }
     }
 
-    fun setWallpaperPreset(preset: TvWallpaperPreset) {
+    fun installWallpaperOnTv(wallpaper: WallpaperItem) {
         viewModelScope.launch {
-            preferencesRepository.setWallpaperPreset(preset)
-            if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(wallpaperPreset = preset), ::appendLog)
+            preferencesRepository.setWallpaperId(wallpaper.id)
+            if (!adbClient.isConnected) {
+                showBanner("Selected ${wallpaper.name}! Connect your TV to auto-install 1080p wallpaper.", false)
+                return@launch
+            }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Installing ${wallpaper.name} (1080p) on TV...", busyProgress = 0.1f) }
+            val ok = proToolbox.pushWallpaperItemToTv(
+                wallpaper = wallpaper,
+                config = themeConfig.value,
+                onProgress = { pct -> _uiState.update { it.copy(busyProgress = pct) } },
+                onLog = ::appendLog
+            )
+            _uiState.update {
+                it.copy(
+                    isBusy = false, busyMessage = "", busyProgress = 0f,
+                    statusBanner = if (ok) "Installed ${wallpaper.name} on your TV!" else "Wallpaper transfer failed.",
+                    isStatusError = !ok
+                )
             }
         }
     }
@@ -719,17 +1071,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setDockCount(count: Int) {
         viewModelScope.launch {
             preferencesRepository.setDockCount(count)
-            if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(dockCount = count), ::appendLog)
-            }
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(dockCount = count), ::appendLog)
         }
     }
 
     fun setBootTarget(target: BootTarget) {
         viewModelScope.launch {
             preferencesRepository.setBootTarget(target)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(bootTarget = target), ::appendLog)
+        }
+    }
+
+    fun setAutoConnect(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAutoConnect(enabled)
+            if (enabled) {
+                autoConnectSuppressedByUser = false
+                if (_uiState.value.connectionStatus == ConnectionStatus.DISCONNECTED) startDiscovery(true)
+            }
+        }
+    }
+
+    fun setAutoMaintain(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAutoMaintain(enabled) }
+    }
+
+    fun setLeftHandedRemote(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLeftHandedRemote(enabled) }
+    }
+
+    fun setOledPixelShift(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setOledPixelShift(enabled)
+            if (adbClient.isConnected) debloatEngine.syncConfigToTv(themeConfig.value.copy(oledPixelShiftEnabled = enabled), ::appendLog)
+        }
+    }
+
+    fun setKidsMode(enabled: Boolean, pin: String? = null) {
+        viewModelScope.launch {
+            preferencesRepository.setKidsMode(enabled, pin)
             if (adbClient.isConnected) {
-                debloatEngine.syncConfigToTv(themeConfig.value.copy(bootTarget = target), ::appendLog)
+                debloatEngine.syncConfigToTv(
+                    themeConfig.value.copy(kidsModeEnabled = enabled, parentalPin = pin ?: themeConfig.value.parentalPin),
+                    ::appendLog
+                )
             }
         }
     }
@@ -741,19 +1126,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = debloatEngine.pushAndActivateMyTvLauncher(
                 config = themeConfig.value,
                 disableStockAfterVerify = disableStockAfterVerify,
-                onProgress = { msg, pct ->
-                    _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) }
-                },
+                onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
                 onLog = ::appendLog
             )
             _uiState.update {
                 it.copy(
-                    isBusy = false,
-                    busyMessage = "",
-                    busyProgress = 0f,
-                    lastLauncherResult = result,
-                    statusBanner = result.message,
-                    isStatusError = !result.success
+                    isBusy = false, busyMessage = "", busyProgress = 0f, lastLauncherResult = result,
+                    statusBanner = result.message, isStatusError = !result.success
                 )
             }
         }
@@ -763,30 +1142,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!ensureConnected()) return
         viewModelScope.launch {
             val ok = debloatEngine.syncConfigToTv(themeConfig.value, ::appendLog)
-            showBanner(
-                if (ok) "Pushed custom theme & layout config to TV!" else "Failed to sync config to TV.",
-                isError = !ok
-            )
+            showBanner(if (ok) "Synced theme, cartoon style & layout to TV!" else "Config sync failed.", !ok)
         }
     }
 
-    fun dismissBanner() {
-        _uiState.update { it.copy(statusBanner = null) }
-    }
-
-    fun clearLogs() {
-        _uiState.update { it.copy(adbLogs = emptyList()) }
-    }
+    fun dismissBanner() { _uiState.update { it.copy(statusBanner = null) } }
+    fun clearLogs() { _uiState.update { it.copy(adbLogs = emptyList()) } }
 
     private fun getSelectedDebloatRules(): List<DebloatPackageRule> {
         val selected = _uiState.value.enabledRulePackages
-        return DebloatCatalog.rulesForBrand(_uiState.value.selectedBrand)
-            .filter { it.packageName in selected }
+        return DebloatCatalog.rulesForBrand(_uiState.value.selectedBrand).filter { it.packageName in selected }
     }
 
     private fun ensureConnected(): Boolean {
         if (!adbClient.isConnected) {
-            showBanner("Connect to your Android TV over Wi-Fi first from the Dashboard.", isError = true)
+            showBanner("Connect to your Android TV over Wi-Fi first from Home.", isError = true)
             return false
         }
         return true
@@ -797,39 +1167,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun appendLog(command: String, output: String, isError: Boolean = false) {
-        val entry = AdbLogEntry(
-            id = logCounter.getAndIncrement(),
-            timestamp = timeFormatter.format(Date()),
-            command = command,
-            output = output.ifBlank { "OK" },
-            isError = isError
-        )
-        _uiState.update { state ->
-            state.copy(adbLogs = (listOf(entry) + state.adbLogs).take(60))
+        val entry = AdbLogEntry(logCounter.getAndIncrement(), timeFormatter.format(Date()), command, output.ifBlank { "OK" }, isError)
+        _uiState.update { it.copy(adbLogs = (listOf(entry) + it.adbLogs).take(60)) }
+    }
+
+    private fun extractModelFromBanner(banner: String): String? =
+        Regex("ro\\.product\\.model=([^;\\s]+)").find(banner)?.groupValues?.getOrNull(1)?.replace("_", " ")
+
+    private fun resolveFileName(uri: Uri): String? =
+        getApplication<Application>().contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
         }
-    }
 
-    private fun extractModelFromBanner(banner: String): String? {
-        val modelMatch = Regex("ro\\.product\\.model=([^;\\s]+)").find(banner)
-        return modelMatch?.groupValues?.getOrNull(1)?.replace("_", " ")
-    }
-
-    private fun resolveFileName(uri: Uri): String? {
-        val resolver = getApplication<Application>().contentResolver
-        return resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
-        }
-    }
-
-    private fun resolveFileSize(uri: Uri): Long {
-        val resolver = getApplication<Application>().contentResolver
-        return resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+    private fun resolveFileSize(uri: Uri): Long =
+        getApplication<Application>().contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
         } ?: 0L
-    }
 
     override fun onCleared() {
         super.onCleared()
         discoveryJob?.cancel()
+        wifiCallback?.let { cb ->
+            runCatching {
+                val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.unregisterNetworkCallback(cb)
+            }
+        }
     }
 }

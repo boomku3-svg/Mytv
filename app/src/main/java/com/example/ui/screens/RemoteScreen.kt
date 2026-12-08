@@ -1,17 +1,26 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,39 +30,42 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Dangerous
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Input
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,569 +76,421 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.adb.AdbKeyEvents
+import com.example.ui.components.CartoonPopCard
 import com.example.ui.theme.LocalMyTvColors
-import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
-import kotlin.math.abs
+import com.example.viewmodel.RemoteInputMode
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RemoteScreen(
     uiState: MainUiState,
-    onSendKey: (Int, String) -> Unit,
+    leftHanded: Boolean,
+    onToggleLeftHanded: (Boolean) -> Unit,
+    onSetInputMode: (RemoteInputMode) -> Unit,
+    onSendKey: (keyCode: Int, label: String) -> Unit,
     onSendText: (String) -> Unit,
-    onToggleTouchpadMode: () -> Unit,
-    modifier: Modifier = Modifier
+    onAirMouseTap: (Float, Float) -> Unit,
+    onKillForegroundApp: () -> Unit,
+    onCaptureScreenshot: () -> Unit,
+    onDismissScreenshot: () -> Unit,
+    onSendWakeOnLan: (String) -> Unit
 ) {
     val extended = LocalMyTvColors.current
-    val haptics = LocalHapticFeedback.current
-    var keyboardText by rememberSaveable { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
+    val clipboard = LocalClipboardManager.current
 
-    fun fireKey(code: Int, label: String) {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    var keyboardInput by rememberSaveable { mutableStateOf("") }
+    var showNumpad by rememberSaveable { mutableStateOf(false) }
+    var showWolDialog by rememberSaveable { mutableStateOf(false) }
+    var wolMac by rememberSaveable { mutableStateOf("") }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                onSendText(spoken)
+                onSendKey(AdbKeyEvents.KEYCODE_ENTER, "ENTER")
+            }
+        }
+    }
+
+    fun tapKey(code: Int, label: String) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onSendKey(code, label)
     }
 
+    // TV Screenshot Preview Modal
+    uiState.tvScreenshotBytes?.let { bytes ->
+        val bmp = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+        AlertDialog(
+            onDismissRequest = onDismissScreenshot,
+            title = { Text("Live TV Screenshot") },
+            text = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Captured Android TV screen",
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    Text("Screenshot saved on TV.")
+                }
+            },
+            confirmButton = { Button(onClick = onDismissScreenshot) { Text("Close") } }
+        )
+    }
+
+    if (showWolDialog) {
+        AlertDialog(
+            onDismissRequest = { showWolDialog = false },
+            title = { Text("Wake-on-LAN (Magic Packet)") },
+            text = {
+                OutlinedTextField(
+                    value = wolMac,
+                    onValueChange = { wolMac = it },
+                    label = { Text("TV Ethernet MAC Address") },
+                    placeholder = { Text("AA:BB:CC:DD:EE:FF") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSendWakeOnLan(wolMac)
+                    showWolDialog = false
+                }) { Text("Wake TV") }
+            },
+            dismissButton = { TextButton(onClick = { showWolDialog = false }) { Text("Cancel") } }
+        )
+    }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Top Control Strip: Power, HDMI Input, Settings, Touchpad Toggle
+        // Top Utility Bar (Power, Screenshot, Kill Frozen App, Left-Handed Flip, WoL)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RemoteRoundButton(
-                    icon = Icons.Filled.PowerSettingsNew,
-                    contentDescription = stringResource(R.string.cd_remote_power),
-                    tint = extended.danger,
-                    onClick = { fireKey(AdbKeyEvents.KEYCODE_POWER, "POWER") },
-                    modifier = Modifier.testTag("remote_power_button")
-                )
-                FilterChip(
-                    selected = uiState.remoteTouchpadMode,
-                    onClick = onToggleTouchpadMode,
-                    leadingIcon = {
-                        Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp))
-                    },
-                    label = {
-                        Text(if (uiState.remoteTouchpadMode) "Swipe Touchpad" else "D-Pad Ring")
-                    },
-                    modifier = Modifier.testTag("remote_touchpad_toggle")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RemoteRoundButton(
-                        icon = Icons.Filled.Input,
-                        contentDescription = stringResource(R.string.cd_remote_input),
-                        tint = MaterialTheme.colorScheme.primary,
-                        onClick = { fireKey(AdbKeyEvents.KEYCODE_TV_INPUT, "HDMI_INPUT") },
-                        modifier = Modifier.testTag("remote_hdmi_button")
-                    )
-                    RemoteRoundButton(
-                        icon = Icons.Filled.Settings,
-                        contentDescription = "TV Settings",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        onClick = { fireKey(AdbKeyEvents.KEYCODE_SETTINGS, "SETTINGS") },
-                        modifier = Modifier.testTag("remote_settings_button")
-                    )
-                }
-            }
-        }
-
-        // 2. Hardware-Inspired Circular D-Pad OR Swipe Touchpad
-        item {
-            if (uiState.remoteTouchpadMode) {
-                SwipeTouchpadSurface(
-                    onSwipeDirection = { code, label -> fireKey(code, label) }
-                )
-            } else {
-                CircularDpadSurface(
-                    onDirection = { code, label -> fireKey(code, label) }
-                )
-            }
-        }
-
-        // 3. Navigation Row: Back, Home, Menu
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                RemotePillButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    label = "Back",
-                    contentDescription = stringResource(R.string.cd_remote_back),
-                    onClick = { fireKey(AdbKeyEvents.KEYCODE_BACK, "BACK") },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("remote_back_button")
-                )
-                RemotePillButton(
-                    icon = Icons.Filled.Home,
-                    label = "Home",
-                    contentDescription = stringResource(R.string.cd_remote_home),
-                    highlighted = true,
-                    onClick = { fireKey(AdbKeyEvents.KEYCODE_HOME, "HOME") },
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .testTag("remote_home_button")
-                )
-                RemotePillButton(
-                    icon = Icons.Filled.Menu,
-                    label = "Menu",
-                    contentDescription = "TV Menu",
-                    onClick = { fireKey(AdbKeyEvents.KEYCODE_MENU, "MENU") },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("remote_menu_button")
-                )
-            }
-        }
-
-        // 4. Volume & Playback Deck
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, extended.cardBorder),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            CartoonPopCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
+                    FilledTonalIconButton(
+                        onClick = { tapKey(AdbKeyEvents.KEYCODE_POWER, "POWER") },
+                        modifier = Modifier.size(48.dp).testTag("remote_power_button")
                     ) {
-                        RemoteRoundButton(
-                            icon = Icons.AutoMirrored.Filled.VolumeDown,
-                            contentDescription = stringResource(R.string.cd_remote_vol_down),
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_VOLUME_DOWN, "VOL_DOWN") },
-                            modifier = Modifier.testTag("remote_vol_down")
-                        )
-                        RemoteRoundButton(
-                            icon = Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = stringResource(R.string.cd_remote_mute),
-                            tint = extended.warning,
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_VOLUME_MUTE, "MUTE") },
-                            modifier = Modifier.testTag("remote_mute")
-                        )
-                        RemoteRoundButton(
-                            icon = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = stringResource(R.string.cd_remote_vol_up),
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_VOLUME_UP, "VOL_UP") },
-                            modifier = Modifier.testTag("remote_vol_up")
-                        )
+                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = "TV Power", tint = extended.danger)
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RemoteRoundButton(
-                            icon = Icons.Filled.FastRewind,
-                            contentDescription = "Rewind",
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_MEDIA_REWIND, "REWIND") }
-                        )
-                        RemoteRoundButton(
-                            icon = Icons.Filled.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_remote_play_pause),
-                            tint = MaterialTheme.colorScheme.primary,
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_MEDIA_PLAY_PAUSE, "PLAY_PAUSE") },
-                            modifier = Modifier.testTag("remote_play_pause")
-                        )
-                        RemoteRoundButton(
-                            icon = Icons.Filled.FastForward,
-                            contentDescription = "Fast Forward",
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_MEDIA_FAST_FORWARD, "FAST_FORWARD") }
-                        )
-                    }
-                    // Quick HDMI 1 / HDMI 2 Switches
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_1, "HDMI_1") },
-                            label = { Text("HDMI 1") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_2, "HDMI_2") },
-                            label = { Text("HDMI 2") },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. Instant Phone-to-TV Keyboard Injector
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, extended.cardBorder),
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Phone-to-TV Keyboard", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
-                            "Type YouTube searches, emails, or Wi-Fi keys directly into your TV."
-                        } else {
-                            "Connect your TV on the Dashboard to inject text directly via ADB."
+                    FilledTonalIconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search on TV...")
+                            }
+                            runCatching { voiceLauncher.launch(intent) }
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.size(48.dp).testTag("remote_voice_button")
                     ) {
-                        OutlinedTextField(
-                            value = keyboardText,
-                            onValueChange = { keyboardText = it },
-                            placeholder = { Text("Type text to send to TV...") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    onSendText(keyboardText)
-                                    keyboardText = ""
-                                }
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("tv_keyboard_input")
+                        Icon(Icons.Filled.Mic, contentDescription = "Voice to TV", tint = extended.glowStart)
+                    }
+                    FilledTonalIconButton(
+                        onClick = onCaptureScreenshot,
+                        modifier = Modifier.size(48.dp).testTag("remote_screenshot_button")
+                    ) {
+                        if (uiState.isCapturingScreenshot) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = "Capture TV Screenshot")
+                        }
+                    }
+                    FilledTonalIconButton(
+                        onClick = onKillForegroundApp,
+                        modifier = Modifier.size(48.dp).testTag("remote_kill_app_button")
+                    ) {
+                        Icon(Icons.Filled.Dangerous, contentDescription = "Kill Frozen TV App", tint = extended.danger)
+                    }
+                    FilledTonalIconButton(
+                        onClick = { onToggleLeftHanded(!leftHanded) },
+                        modifier = Modifier.size(48.dp).testTag("remote_flip_handed_button")
+                    ) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = "Flip Left/Right Handed")
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    RemoteInputMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = uiState.remoteInputMode == mode,
+                            onClick = { onSetInputMode(mode) },
+                            label = { Text(mode.label) },
+                            modifier = Modifier.weight(1f).testTag("remote_mode_${mode.name.lowercase()}")
                         )
-                        FilledIconButton(
-                            onClick = { fireKey(AdbKeyEvents.KEYCODE_DEL, "BACKSPACE") },
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("tv_keyboard_backspace")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Backspace,
-                                contentDescription = "Backspace on TV"
-                            )
-                        }
-                        FilledIconButton(
-                            onClick = {
-                                onSendText(keyboardText)
-                                keyboardText = ""
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("tv_keyboard_send")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = stringResource(R.string.cd_send_text)
-                            )
-                        }
                     }
                 }
             }
         }
-        item { Spacer(Modifier.height(12.dp)) }
-    }
-}
 
-@Composable
-private fun CircularDpadSurface(
-    onDirection: (Int, String) -> Unit
-) {
-    val extended = LocalMyTvColors.current
-    Box(
-        modifier = Modifier
-            .size(236.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.surface
-                    )
-                )
-            )
-            .border(
-                width = 1.5.dp,
-                brush = Brush.linearGradient(
-                    listOf(extended.glowStart.copy(alpha = 0.65f), extended.glowEnd.copy(alpha = 0.25f))
-                ),
-                shape = CircleShape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        // UP
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 10.dp)
-                .size(64.dp)
-                .clip(CircleShape)
-                .clickable { onDirection(AdbKeyEvents.KEYCODE_DPAD_UP, "UP") }
-                .testTag("dpad_up"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Filled.KeyboardArrowUp,
-                contentDescription = stringResource(R.string.cd_dpad_up),
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        // DOWN
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp)
-                .size(64.dp)
-                .clip(CircleShape)
-                .clickable { onDirection(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN") }
-                .testTag("dpad_down"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Filled.KeyboardArrowDown,
-                contentDescription = stringResource(R.string.cd_dpad_down),
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        // LEFT
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 10.dp)
-                .size(64.dp)
-                .clip(CircleShape)
-                .clickable { onDirection(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT") }
-                .testTag("dpad_left"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Filled.KeyboardArrowLeft,
-                contentDescription = stringResource(R.string.cd_dpad_left),
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        // RIGHT
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 10.dp)
-                .size(64.dp)
-                .clip(CircleShape)
-                .clickable { onDirection(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT") }
-                .testTag("dpad_right"),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.Filled.KeyboardArrowRight,
-                contentDescription = stringResource(R.string.cd_dpad_right),
-                modifier = Modifier.size(34.dp)
-            )
-        }
-        // CENTER OK
-        Surface(
-            onClick = { onDirection(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") },
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .size(84.dp)
-                .testTag("dpad_ok")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = "OK",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SwipeTouchpadSurface(
-    onSwipeDirection: (Int, String) -> Unit
-) {
-    val extended = LocalMyTvColors.current
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var lastGestureLabel by remember { mutableStateOf("Swipe to navigate • Tap to select") }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(236.dp)
-            .clip(MaterialTheme.shapes.extraLarge)
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MaterialTheme.colorScheme.surface,
-                        MaterialTheme.colorScheme.surfaceVariant
-                    )
-                )
-            )
-            .border(
-                width = 1.4.dp,
-                brush = Brush.linearGradient(listOf(extended.glowStart, extended.glowEnd)),
-                shape = MaterialTheme.shapes.extraLarge
-            )
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        lastGestureLabel = "OK / Select"
-                        onSwipeDirection(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK")
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = {
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDrag = { _, dragAmount ->
-                        dragX += dragAmount.x
-                        dragY += dragAmount.y
-                        val threshold = 72f
-                        if (abs(dragX) > threshold || abs(dragY) > threshold) {
-                            if (abs(dragX) > abs(dragY)) {
-                                if (dragX > 0) {
-                                    lastGestureLabel = "Swipe Right →"
-                                    onSwipeDirection(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT")
-                                } else {
-                                    lastGestureLabel = "← Swipe Left"
-                                    onSwipeDirection(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT")
+        // Main D-Pad / Swipe Touchpad / Air-Mouse Pointer Pad
+        item {
+            CartoonPopCard(borderColor = extended.glowStart) {
+                when (uiState.remoteInputMode) {
+                    RemoteInputMode.DPAD -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP") },
+                                modifier = Modifier.size(58.dp).testTag("dpad_up")
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", modifier = Modifier.size(34.dp))
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT") },
+                                    modifier = Modifier.size(58.dp).testTag("dpad_left")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Left", modifier = Modifier.size(34.dp))
                                 }
-                            } else {
-                                if (dragY > 0) {
-                                    lastGestureLabel = "Swipe Down ↓"
-                                    onSwipeDirection(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN")
-                                } else {
-                                    lastGestureLabel = "↑ Swipe Up"
-                                    onSwipeDirection(AdbKeyEvents.KEYCODE_DPAD_UP, "UP")
+                                Button(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") },
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(76.dp).testTag("dpad_ok")
+                                ) {
+                                    Text("OK", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT") },
+                                    modifier = Modifier.size(58.dp).testTag("dpad_right")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Right", modifier = Modifier.size(34.dp))
                                 }
                             }
-                            dragX = 0f
-                            dragY = 0f
+                            FilledTonalIconButton(
+                                onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN") },
+                                modifier = Modifier.size(58.dp).testTag("dpad_down")
+                            ) {
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", modifier = Modifier.size(34.dp))
+                            }
                         }
                     }
-                )
+
+                    RemoteInputMode.TOUCHPAD -> {
+                        var dragX by remember { mutableFloatStateOf(0f) }
+                        var dragY by remember { mutableFloatStateOf(0f) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = { tapKey(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") })
+                                }
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragEnd = { dragX = 0f; dragY = 0f },
+                                        onDrag = { _, dragAmount ->
+                                            dragX += dragAmount.x
+                                            dragY += dragAmount.y
+                                            val threshold = 75f
+                                            if (dragX > threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT"); dragX = 0f }
+                                            else if (dragX < -threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT"); dragX = 0f }
+                                            if (dragY > threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN"); dragY = 0f }
+                                            else if (dragY < -threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP"); dragY = 0f }
+                                        }
+                                    )
+                                }
+                                .testTag("remote_touchpad"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Swipe to navigate • Tap to select", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    RemoteInputMode.AIR_MOUSE -> {
+                        var lastTapText by remember { mutableStateOf("Tap anywhere on this 16:9 screen map to click sideloaded phone apps on TV!") }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF0A111D))
+                                .pointerInput(Unit) {
+                                    detectTapGestures { offset ->
+                                        val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onAirMouseTap(nx, ny)
+                                        lastTapText = "Tapped TV at (${(nx * 1920).toInt()}, ${(ny * 1080).toInt()})"
+                                    }
+                                }
+                                .testTag("remote_airmouse_pad"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lastTapText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extended.glowStart,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Navigation + Volume Row (flips order when leftHanded == true)
+                val navButtons: @Composable () -> Unit = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BACK, "BACK") }, modifier = Modifier.size(50.dp).testTag("remote_back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_HOME, "HOME") }, modifier = Modifier.size(50.dp).testTag("remote_home")) {
+                            Icon(Icons.Filled.Home, contentDescription = "Home")
+                        }
+                        FilledTonalIconButton(onClick = { showNumpad = !showNumpad }, modifier = Modifier.size(50.dp).testTag("remote_numpad_toggle")) {
+                            Icon(Icons.Filled.Dialpad, contentDescription = "Numpad")
+                        }
+                    }
+                }
+                val volButtons: @Composable () -> Unit = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_VOLUME_DOWN, "VOL-") }, modifier = Modifier.size(50.dp).testTag("remote_vol_down")) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = "Volume Down")
+                        }
+                        FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_VOLUME_MUTE, "MUTE") }, modifier = Modifier.size(50.dp).testTag("remote_mute")) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "Mute")
+                        }
+                        FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_VOLUME_UP, "VOL+") }, modifier = Modifier.size(50.dp).testTag("remote_vol_up")) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Volume Up")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (leftHanded) { volButtons(); navButtons() } else { navButtons(); volButtons() }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Media Transport + Subtitles / Audio / HDMI
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_REWIND, "REW") }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.FastRewind, contentDescription = "Rewind")
+                    }
+                    FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_PLAY_PAUSE, "PLAY") }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play Pause")
+                    }
+                    FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_FAST_FORWARD, "FFW") }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.FastForward, contentDescription = "Fast Forward")
+                    }
+                    FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_CAPTIONS, "SUBTITLES") }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.ClosedCaption, contentDescription = "Subtitles")
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_1, "HDMI1") }) { Text("HDMI 1") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_2, "HDMI2") }) { Text("HDMI 2") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_3, "HDMI3") }) { Text("HDMI 3") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_AUDIO_TRACK, "AUDIO") }) { Text("Audio Track") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_ZOOM_MODE, "ASPECT") }) { Text("Aspect") }
+                    OutlinedButton(onClick = { showWolDialog = true }) { Text("Wake-on-LAN") }
+                }
             }
-            .testTag("remote_swipe_touchpad"),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.TouchApp,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(34.dp)
-            )
-            Text(
-                text = lastGestureLabel,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
         }
-    }
-}
 
-@Composable
-private fun RemoteRoundButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.onSurface
-) {
-    val extended = LocalMyTvColors.current
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, extended.cardBorder),
-        modifier = modifier
-            .size(52.dp)
-            .minimumInteractiveComponentSize()
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(22.dp))
+        // Collapsible 0–9 Numpad
+        item {
+            AnimatedVisibility(visible = showNumpad) {
+                CartoonPopCard {
+                    Text("0–9 Channel & PIN Numpad", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    val rows = listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0))
+                    rows.forEach { rowNums ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        ) {
+                            rowNums.forEach { digit ->
+                                FilledTonalButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_0 + digit, "NUM_$digit") },
+                                    modifier = Modifier.width(84.dp)
+                                ) { Text("$digit", fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
         }
-    }
-}
 
-@Composable
-private fun RemotePillButton(
-    icon: ImageVector,
-    label: String,
-    contentDescription: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false
-) {
-    val extended = LocalMyTvColors.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (highlighted) MaterialTheme.colorScheme.primary else extended.cardBorder
-        ),
-        modifier = modifier.height(54.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(text = label, style = MaterialTheme.typography.titleSmall)
+        // Phone Keyboard + One-Tap Clipboard Paste to TV
+        item {
+            CartoonPopCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Keyboard & Clipboard Paste", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = {
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            if (clip.isNotBlank()) onSendText(clip)
+                        },
+                        modifier = Modifier.testTag("remote_clipboard_paste_button")
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Paste to TV")
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = keyboardInput,
+                        onValueChange = { keyboardInput = it },
+                        placeholder = { Text("Type Wi-Fi password, YouTube search, or login...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("remote_keyboard_input")
+                    )
+                    Button(
+                        onClick = {
+                            if (keyboardInput.isNotBlank()) {
+                                onSendText(keyboardInput)
+                                keyboardInput = ""
+                            }
+                        },
+                        modifier = Modifier.testTag("remote_send_text_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send text to TV")
+                    }
+                }
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.SettingsRemote
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +57,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -73,8 +77,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
 import com.example.data.model.SurfaceMode
 import com.example.tv.TvLauncherActivity
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DebloatScreen
 import com.example.ui.screens.RemoteScreen
@@ -92,6 +98,7 @@ private const val ROUTE_REMOTE = "remote"
 private const val ROUTE_TOOLS = "tools"
 private const val ROUTE_THEMES = "themes"
 private const val ROUTE_SETUP_GUIDE = "setup_guide"
+private const val ROUTE_AI_ASSISTANT = "ai_assistant"
 
 private data class TopTab(
     val route: String,
@@ -102,7 +109,7 @@ private data class TopTab(
 
 private val TOP_TABS = listOf(
     TopTab(ROUTE_DASHBOARD, "Home", Icons.Filled.Dashboard, Icons.Outlined.Dashboard),
-    TopTab(ROUTE_DEBLOAT, "Debloat", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
+    TopTab(ROUTE_DEBLOAT, "Clean", Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
     TopTab(ROUTE_REMOTE, "Remote", Icons.Filled.SettingsRemote, Icons.Outlined.SettingsRemote),
     TopTab(ROUTE_TOOLS, "Tools", Icons.Filled.Build, Icons.Outlined.Build),
     TopTab(ROUTE_THEMES, "Themes", Icons.Filled.Palette, Icons.Outlined.Palette)
@@ -111,13 +118,27 @@ private val TOP_TABS = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // REQUIRED: Initialize Firebase App Check BEFORE setContent, ViewModels, or Firebase calls
+        configureAppCheck(this, intent)
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+
+        val sharedUrl = if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+        } else null
+
         setContent {
             val viewModel: MainViewModel = viewModel()
             val themeConfig by viewModel.themeConfig.collectAsStateWithLifecycle()
+
+            LaunchedEffect(sharedUrl) {
+                if (!sharedUrl.isNullOrBlank()) {
+                    viewModel.castUrlToTv(sharedUrl)
+                }
+            }
 
             SideEffect {
                 val useLightBars = themeConfig.surfaceMode == SurfaceMode.DAYLIGHT
@@ -136,8 +157,9 @@ class MainActivity : ComponentActivity() {
             }
 
             MyTvTheme(
-                accent = themeConfig.accent,
-                surfaceMode = themeConfig.surfaceMode
+                themeId = themeConfig.themeId,
+                surfaceMode = themeConfig.surfaceMode,
+                cartoonUiEnabled = themeConfig.cartoonUiEnabled
             ) {
                 MyTvControllerShell(viewModel = viewModel)
             }
@@ -172,272 +194,265 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
         context.startActivity(Intent(context, TvLauncherActivity::class.java))
     }
 
-    val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE
+    val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE || currentRoute == ROUTE_AI_ASSISTANT
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
-        if (isFullScreenRoute) {
-            SetupGuideScreen(
-                onNavigateBack = { navController.popBackStack() },
-                onJumpToScan = {
-                    navController.popBackStack()
-                    navigateToTab(ROUTE_DASHBOARD)
-                    viewModel.startDiscovery()
-                },
-                onJumpToLauncherPush = {
-                    navController.popBackStack()
-                    navigateToTab(ROUTE_THEMES)
-                }
-            )
-        } else {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                val connected = uiState.connectionStatus == ConnectionStatus.CONNECTED
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(
-                                            if (connected) extended.success.copy(alpha = 0.16f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (connected) extended.success
-                                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                        )
-                                        Text(
-                                            text = if (connected) uiState.connectedTvIp else "Offline",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { navController.navigate(ROUTE_SETUP_GUIDE) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("topbar_setup_guide_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.HelpOutline,
-                                    contentDescription = stringResource(R.string.cd_setup_guide)
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        )
-                    )
-                },
-                bottomBar = {
-                    if (!useNavRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            windowInsets = WindowInsets.navigationBars
-                        ) {
-                            TOP_TABS.forEach { tab ->
-                                val selected = currentRoute == tab.route
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = { Text(tab.label, maxLines = 1) },
-                                    modifier = Modifier.testTag("nav_tab_${tab.route}")
-                                )
-                            }
-                        }
+        when {
+            currentRoute == ROUTE_SETUP_GUIDE -> {
+                BackHandler { navController.popBackStack() }
+                SetupGuideScreen(
+                    onNavigateBack = { navController.popBackStack() },
+                    onJumpToScan = {
+                        navController.popBackStack()
+                        navigateToTab(ROUTE_DASHBOARD)
+                        viewModel.startDiscovery(true)
+                    },
+                    onJumpToLauncherPush = {
+                        navController.popBackStack()
+                        navigateToTab(ROUTE_THEMES)
                     }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useNavRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            TOP_TABS.forEach { tab ->
-                                val selected = currentRoute == tab.route
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = { Text(tab.label) },
-                                    modifier = Modifier.testTag("rail_tab_${tab.route}")
-                                )
-                            }
-                        }
-                    }
+                )
+            }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        // Dismissible Status Banner
-                        AnimatedVisibility(visible = !uiState.statusBanner.isNullOrBlank()) {
-                            Surface(
-                                color = if (uiState.isStatusError) {
-                                    extended.danger.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (uiState.isStatusError) extended.danger.copy(alpha = 0.6f)
-                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .widthIn(max = 760.dp)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                            ) {
+            currentRoute == ROUTE_AI_ASSISTANT -> {
+                BackHandler { navController.popBackStack() }
+                AiAssistantScreen(
+                    uiState = uiState,
+                    onNavigateBack = { navController.popBackStack() },
+                    onSendPrompt = viewModel::sendAiCommand
+                )
+            }
+
+            else -> {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    topBar = {
+                        TopAppBar(
+                            title = {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = uiState.statusBanner.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    IconButton(
-                                        onClick = { viewModel.dismissBanner() },
-                                        modifier = Modifier.size(32.dp)
+                                    val connected = uiState.connectionStatus == ConnectionStatus.CONNECTED
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(
+                                                if (connected) extended.success.copy(alpha = 0.18f)
+                                                else MaterialTheme.colorScheme.surfaceVariant
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Dismiss notification",
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            )
+                                            Text(
+                                                text = if (connected) uiState.connectedTvIp else "Auto-Scan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (connected) extended.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
+                                }
+                            },
+                            actions = {
+                                FilledTonalButton(
+                                    onClick = { navController.navigate(ROUTE_AI_ASSISTANT) },
+                                    modifier = Modifier.testTag("topbar_ai_button")
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = "Open AI TV Auto-Pilot", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("AI", fontWeight = FontWeight.ExtraBold)
+                                }
+                                IconButton(
+                                    onClick = { navController.navigate(ROUTE_SETUP_GUIDE) },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("topbar_setup_guide_button")
+                                ) {
+                                    Icon(Icons.Outlined.HelpOutline, contentDescription = stringResource(R.string.cd_setup_guide))
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                        )
+                    },
+                    bottomBar = {
+                        if (!useNavRail && !isFullScreenRoute) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                windowInsets = WindowInsets.navigationBars
+                            ) {
+                                TOP_TABS.forEach { tab ->
+                                    val selected = currentRoute == tab.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                        label = { Text(tab.label, maxLines = 1) },
+                                        modifier = Modifier.testTag("nav_tab_${tab.route}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        if (useNavRail) {
+                            NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight()) {
+                                TOP_TABS.forEach { tab ->
+                                    val selected = currentRoute == tab.route
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { navigateToTab(tab.route) },
+                                        icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) },
+                                        modifier = Modifier.testTag("rail_tab_${tab.route}")
+                                    )
                                 }
                             }
                         }
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp)
+                        Column(
+                            modifier = Modifier.fillMaxSize().weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            NavHost(
-                                navController = navController,
-                                startDestination = ROUTE_DASHBOARD
-                            ) {
-                                composable(ROUTE_DASHBOARD) {
-                                    DashboardScreen(
-                                        uiState = uiState,
-                                        savedTvs = savedTvs,
-                                        onStartScan = viewModel::startDiscovery,
-                                        onStopScan = viewModel::stopDiscovery,
-                                        onConnectTv = { ip, port, name ->
-                                            viewModel.connectToTv(ip, port, name)
-                                        },
-                                        onDisconnectTv = viewModel::disconnectTv,
-                                        onRemoveSavedTv = viewModel::removeSavedTv,
-                                        onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) },
-                                        onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
-                                        onLaunchTvPreview = ::launchTvMode,
-                                        onClearLogs = viewModel::clearLogs
-                                    )
+                            AnimatedVisibility(visible = !uiState.statusBanner.isNullOrBlank()) {
+                                Surface(
+                                    color = if (uiState.isStatusError) extended.danger.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    border = BorderStroke(1.dp, if (uiState.isStatusError) extended.danger.copy(alpha = 0.6f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = uiState.statusBanner.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        IconButton(onClick = viewModel::dismissBanner, modifier = Modifier.size(32.dp)) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
                                 }
-                                composable(ROUTE_DEBLOAT) {
-                                    DebloatScreen(
-                                        uiState = uiState,
-                                        snapshots = snapshots,
-                                        pendingTasks = pendingTasks,
-                                        onSelectBrand = viewModel::selectBrand,
-                                        onToggleCategory = viewModel::toggleCategory,
-                                        onToggleRule = viewModel::toggleRulePackage,
-                                        onRunOptimize = viewModel::requestSafeOptimization,
-                                        onDismissWifiTrap = viewModel::dismissWifiTrapWarning,
-                                        onConfirmSkipWifiTrap = viewModel::confirmOptimizeSkippingWifiTrap,
-                                        onConfirmIncludeWifiTrap = viewModel::confirmOptimizeIncludingWifiTrap,
-                                        onRunOtaAudit = viewModel::runPostUpdateAudit,
-                                        onUndoRestore = viewModel::undoEverythingRestore,
-                                        onDisableUsbDebugging = viewModel::disableAdbDebuggingForUsbPower
-                                    )
-                                }
-                                composable(ROUTE_REMOTE) {
-                                    RemoteScreen(
-                                        uiState = uiState,
-                                        onSendKey = viewModel::sendRemoteKey,
-                                        onSendText = viewModel::sendTextToTv,
-                                        onToggleTouchpadMode = viewModel::toggleTouchpadMode
-                                    )
-                                }
-                                composable(ROUTE_TOOLS) {
-                                    ToolsScreen(
-                                        uiState = uiState,
-                                        onPushFile = viewModel::pushFileToTv,
-                                        onInstallRemoteApk = viewModel::installRemoteApk,
-                                        onRefreshApps = viewModel::refreshTvApps,
-                                        onLaunchApp = viewModel::launchTvApp,
-                                        onForceStopApp = viewModel::forceStopTvApp,
-                                        onToggleAppEnabled = viewModel::toggleTvAppEnabled
-                                    )
-                                }
-                                composable(ROUTE_THEMES) {
-                                    ThemeAndLauncherScreen(
-                                        uiState = uiState,
-                                        config = themeConfig,
-                                        onSelectAccent = viewModel::setAccent,
-                                        onSelectSurfaceMode = viewModel::setSurfaceMode,
-                                        onSelectLauncherStyle = viewModel::setTvLauncherStyle,
-                                        onSelectWallpaperPreset = viewModel::setWallpaperPreset,
-                                        onDockCountChange = viewModel::setDockCount,
-                                        onSelectBootTarget = viewModel::setBootTarget,
-                                        onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
-                                        onSyncConfigNow = viewModel::syncThemeConfigNow,
-                                        onPreviewTvLauncher = ::launchTvMode
-                                    )
+                            }
+
+                            Box(modifier = Modifier.fillMaxSize().widthIn(max = 760.dp)) {
+                                NavHost(navController = navController, startDestination = ROUTE_DASHBOARD) {
+                                    composable(ROUTE_DASHBOARD) {
+                                        DashboardScreen(
+                                            uiState = uiState,
+                                            config = themeConfig,
+                                            savedTvs = savedTvs,
+                                            onStartScan = { viewModel.startDiscovery(themeConfig.autoConnectEnabled) },
+                                            onStopScan = viewModel::stopDiscovery,
+                                            onConnectTv = { ip, port, name -> viewModel.connectToTv(ip, port, name) },
+                                            onDisconnectTv = viewModel::disconnectTv,
+                                            onRemoveSavedTv = viewModel::removeSavedTv,
+                                            onToggleAutoConnect = viewModel::setAutoConnect,
+                                            onToggleAutoMaintain = viewModel::setAutoMaintain,
+                                            onRunMacro = viewModel::runMacro,
+                                            onRefreshTelemetry = viewModel::refreshTelemetry,
+                                            onOpenAiAutoPilot = { navController.navigate(ROUTE_AI_ASSISTANT) },
+                                            onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) },
+                                            onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
+                                            onLaunchTvPreview = ::launchTvMode,
+                                            onClearLogs = viewModel::clearLogs
+                                        )
+                                    }
+                                    composable(ROUTE_DEBLOAT) {
+                                        DebloatScreen(
+                                            uiState = uiState,
+                                            snapshots = snapshots,
+                                            pendingTasks = pendingTasks,
+                                            onSelectBrand = viewModel::selectBrand,
+                                            onToggleCategory = viewModel::toggleCategory,
+                                            onToggleRule = viewModel::toggleRulePackage,
+                                            onRunOptimize = viewModel::requestSafeOptimization,
+                                            onDismissWifiTrap = viewModel::dismissWifiTrapWarning,
+                                            onConfirmSkipWifiTrap = viewModel::confirmOptimizeSkippingWifiTrap,
+                                            onConfirmIncludeWifiTrap = viewModel::confirmOptimizeIncludingWifiTrap,
+                                            onRunOtaAudit = viewModel::runPostUpdateAudit,
+                                            onUndoRestore = viewModel::undoEverythingRestore,
+                                            onDisableUsbDebugging = viewModel::disableAdbDebuggingForUsbPower,
+                                            onDeepTrimCache = viewModel::deepTrimCache,
+                                            onCleanOrphanApks = viewModel::cleanOrphanApks,
+                                            onKillRetailDemo = viewModel::killRetailDemo,
+                                            onSetAppsOnlyMode = viewModel::setGoogleTvAppsOnly,
+                                            onSilenceDropboxLogs = viewModel::silenceDropboxLogs,
+                                            onBlockWakelocks = viewModel::blockHeavyWakelocks,
+                                            onSetAnimationSpeed = viewModel::setAnimationSpeed,
+                                            onSetDisplayDpi = viewModel::setDisplayDpi,
+                                            onSetOverscan = viewModel::setOverscan,
+                                            onSetSleepTimer = viewModel::setSleepTimer,
+                                            onSetBgProcessLimit = viewModel::setBackgroundProcessLimit
+                                        )
+                                    }
+                                    composable(ROUTE_REMOTE) {
+                                        RemoteScreen(
+                                            uiState = uiState,
+                                            leftHanded = themeConfig.leftHandedRemote,
+                                            onToggleLeftHanded = viewModel::setLeftHandedRemote,
+                                            onSetInputMode = viewModel::setRemoteInputMode,
+                                            onSendKey = viewModel::sendRemoteKey,
+                                            onSendText = viewModel::sendTextToTv,
+                                            onAirMouseTap = viewModel::injectAirMouseTap,
+                                            onKillForegroundApp = viewModel::killForegroundApp,
+                                            onCaptureScreenshot = viewModel::captureTvScreenshot,
+                                            onDismissScreenshot = viewModel::dismissScreenshot,
+                                            onSendWakeOnLan = viewModel::sendWakeOnLan
+                                        )
+                                    }
+                                    composable(ROUTE_TOOLS) {
+                                        ToolsScreen(
+                                            uiState = uiState,
+                                            onPushFile = viewModel::pushFileToTv,
+                                            onInstallRemoteApk = viewModel::installRemoteApk,
+                                            onSetPrivateDns = viewModel::setPrivateDns,
+                                            onCastUrl = viewModel::castUrlToTv,
+                                            onRunShell = viewModel::runCustomAdbShell,
+                                            onRefreshApps = viewModel::refreshTvApps,
+                                            onLaunchApp = viewModel::launchTvApp,
+                                            onForceStopApp = viewModel::forceStopTvApp,
+                                            onGrantPermissions = viewModel::grantSpecialPermissions,
+                                            onToggleAppEnabled = viewModel::toggleTvAppEnabled
+                                        )
+                                    }
+                                    composable(ROUTE_THEMES) {
+                                        ThemeAndLauncherScreen(
+                                            uiState = uiState,
+                                            config = themeConfig,
+                                            onSelectThemeId = viewModel::setThemeId,
+                                            onSelectSurfaceMode = viewModel::setSurfaceMode,
+                                            onToggleCartoonUi = viewModel::setCartoonUiEnabled,
+                                            onSelectLauncherStyle = viewModel::setTvLauncherStyle,
+                                            onInstallWallpaper = viewModel::installWallpaperOnTv,
+                                            onDockCountChange = viewModel::setDockCount,
+                                            onSelectBootTarget = viewModel::setBootTarget,
+                                            onToggleOledShift = viewModel::setOledPixelShift,
+                                            onSetKidsMode = viewModel::setKidsMode,
+                                            onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
+                                            onSyncConfigNow = viewModel::syncThemeConfigNow,
+                                            onPreviewTvLauncher = ::launchTvMode
+                                        )
+                                    }
+                                    composable(ROUTE_SETUP_GUIDE) {}
+                                    composable(ROUTE_AI_ASSISTANT) {}
                                 }
                             }
                         }

@@ -410,9 +410,10 @@ class SafeDebloatEngine(
         adbClient.shell("mkdir -p $TV_MYTV_DIR")
         val json = preferencesRepository.serializeConfigToJson(config)
         val result = adbClient.pushBytes(json.toByteArray(Charsets.UTF_8), "$TV_MYTV_DIR/config.json")
+        val themeName = com.example.ui.theme.ThemeCatalog.byId(config.themeId).name
         onLog(
             "sync push $TV_MYTV_DIR/config.json",
-            if (result.isSuccess) "Synced theme (${config.accent.label}, ${config.tvLauncherStyle.label})" else "Sync failed",
+            if (result.isSuccess) "Synced theme ($themeName, ${config.tvLauncherStyle.label})" else "Sync failed",
             result.isFailure
         )
         return result.isSuccess

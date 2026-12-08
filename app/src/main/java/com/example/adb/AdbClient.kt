@@ -330,6 +330,87 @@ class AdbClient(private val crypto: AdbCrypto) {
         }
     }
 
+    /**
+     * Pulls a file from the Android TV (e.g. TV screenshot or log) via ADB SYNC RECV protocol.
+     */
+    suspend fun pullBytes(remotePath: String): Result<ByteArray> = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            if (!isConnected) return@withLock Result.failure(IOException("Not connected to TV"))
+            val localId = nextLocalId.getAndIncrement()
+            try {
+                writeMessage(A_OPEN, localId, 0, "sync:\u0000".toByteArray(Charsets.UTF_8))
+                var remoteId = 0
+                while (remoteId == 0) {
+                    val msg = readMessage()
+                    if (msg.command == A_OKAY && msg.arg1 == localId) remoteId = msg.arg0
+                    else if (msg.command == A_CLSE && msg.arg1 == localId) {
+                        return@withLock Result.failure(IOException("TV closed sync stream"))
+                    }
+                }
+
+                val pathBytes = remotePath.toByteArray(Charsets.UTF_8)
+                val recvPacket = ByteBuffer.allocate(8 + pathBytes.size)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .put("RECV".toByteArray(Charsets.US_ASCII))
+                    .putInt(pathBytes.size)
+                    .put(pathBytes)
+                    .array()
+                writeSyncChunk(localId, remoteId, recvPacket)
+
+                val rawSyncStream = ByteArrayOutputStream()
+                while (true) {
+                    val msg = readMessage()
+                    if (msg.command == A_WRTE && msg.arg1 == localId) {
+                        writeMessage(A_OKAY, localId, remoteId, ByteArray(0))
+                        rawSyncStream.write(msg.data)
+                        val bytes = rawSyncStream.toByteArray()
+                        if (bytes.size >= 8 && String(bytes, bytes.size - 8, 4, Charsets.US_ASCII) == "DONE") {
+                            break
+                        }
+                        if (bytes.size >= 8 && String(bytes, 0, 4, Charsets.US_ASCII) == "FAIL") {
+                            break
+                        }
+                    } else if (msg.command == A_CLSE && msg.arg1 == localId) {
+                        break
+                    }
+                }
+
+                runCatching {
+                    val quit = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                        .put("QUIT".toByteArray(Charsets.US_ASCII)).putInt(0).array()
+                    writeMessage(A_WRTE, localId, remoteId, quit)
+                    writeMessage(A_CLSE, localId, remoteId, ByteArray(0))
+                }
+
+                val all = rawSyncStream.toByteArray()
+                val fileOut = ByteArrayOutputStream()
+                var pos = 0
+                while (pos + 8 <= all.size) {
+                    val tag = String(all, pos, 4, Charsets.US_ASCII)
+                    val len = ByteBuffer.wrap(all, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                    pos += 8
+                    when (tag) {
+                        "DATA" -> {
+                            val safeLen = len.coerceAtMost(all.size - pos).coerceAtLeast(0)
+                            fileOut.write(all, pos, safeLen)
+                            pos += safeLen
+                        }
+                        "DONE" -> break
+                        "FAIL" -> {
+                            val msg = if (pos + len <= all.size) String(all, pos, len, Charsets.UTF_8) else "Pull failed"
+                            return@withLock Result.failure(IOException(msg))
+                        }
+                        else -> break
+                    }
+                }
+                Result.success(fileOut.toByteArray())
+            } catch (e: Exception) {
+                closeInternal()
+                Result.failure(e)
+            }
+        }
+    }
+
     private fun writeSyncChunk(localId: Int, remoteId: Int, data: ByteArray) {
         writeMessage(A_WRTE, localId, remoteId, data)
         while (true) {

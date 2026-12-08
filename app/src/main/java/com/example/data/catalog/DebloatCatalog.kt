@@ -89,7 +89,18 @@ object DebloatCatalog {
         TvBrand.XIAOMI,
         TvBrand.HISENSE,
         TvBrand.PHILIPS,
+        TvBrand.REALME,
+        TvBrand.ONEPLUS,
+        TvBrand.VU,
+        TvBrand.KODAK,
         TvBrand.NVIDIA_SHIELD
+    )
+
+    val MACRO_PRESETS: List<com.example.data.model.MacroPreset> = listOf(
+        com.example.data.model.MacroPreset("turbo_clean", "Turbo Clean + Ad-Block", "Trim cache + AdGuard DNS + 0.25x speed", "⚡"),
+        com.example.data.model.MacroPreset("movie_night", "Movie Night", "Wake TV + HDMI 1 + Smooth 0.25x UI", "🎬"),
+        com.example.data.model.MacroPreset("gaming_mode", "Gaming Mode", "HDMI 2 + Limit BG RAM + Trim Cache", "🎮"),
+        com.example.data.model.MacroPreset("bedtime", "Bedtime Sleep", "15m Timer + Mute + Sleep TV", "🌙")
     )
 
     val ALL_RULES: List<DebloatPackageRule> = listOf(
@@ -100,15 +111,44 @@ object DebloatCatalog {
             description = "Powers sponsored rows, promotional banners, and ad carousels on Android TV.",
             category = DebloatCategory.SPONSORED_ADS,
             brands = ALL_ANDROID_TV,
-            estimatedRamMb = 68
+            estimatedRamMb = 68,
+            riskLevel = com.example.data.model.RiskLevel.SAFE_GREEN
         ),
         DebloatPackageRule(
             packageName = "com.google.android.apps.tv.dreamx",
             displayName = "Google TV Ambient Promos",
             description = "Displays promotional cards and sponsored content in Ambient Mode.",
             category = DebloatCategory.SPONSORED_ADS,
-            brands = setOf(TvBrand.GOOGLE_TV, TvBrand.SONY_BRAVIA, TvBrand.TCL, TvBrand.HISENSE),
-            estimatedRamMb = 42
+            brands = ALL_ANDROID_TV,
+            estimatedRamMb = 42,
+            riskLevel = com.example.data.model.RiskLevel.SAFE_GREEN
+        ),
+        DebloatPackageRule(
+            packageName = "com.oneplus.tv.oxygenplay",
+            displayName = "OnePlus OxygenPlay Promos",
+            description = "OEM sponsored content aggregator on OnePlus Smart TVs.",
+            category = DebloatCategory.SPONSORED_ADS,
+            brands = setOf(TvBrand.ONEPLUS),
+            estimatedRamMb = 64,
+            riskLevel = com.example.data.model.RiskLevel.SAFE_GREEN
+        ),
+        DebloatPackageRule(
+            packageName = "com.realme.tv.launcher.promos",
+            displayName = "Realme TV Sponsored Spotlight",
+            description = "Promotional recommendations & partner ad banners on Realme TV.",
+            category = DebloatCategory.SPONSORED_ADS,
+            brands = setOf(TvBrand.REALME),
+            estimatedRamMb = 48,
+            riskLevel = com.example.data.model.RiskLevel.SAFE_GREEN
+        ),
+        DebloatPackageRule(
+            packageName = "com.vu.tv.promoservice",
+            displayName = "Vu / Kodak Partner Promos",
+            description = "OEM content spotlight banner engine on Vu and Kodak Smart TVs.",
+            category = DebloatCategory.SPONSORED_ADS,
+            brands = setOf(TvBrand.VU, TvBrand.KODAK),
+            estimatedRamMb = 40,
+            riskLevel = com.example.data.model.RiskLevel.SAFE_GREEN
         ),
         DebloatPackageRule(
             packageName = "com.google.android.videos",

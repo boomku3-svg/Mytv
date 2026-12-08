@@ -14,12 +14,40 @@ enum class TvBrand(
     XIAOMI("xiaomi", "Xiaomi / Mi TV", "Xiaomi"),
     HISENSE("hisense", "Hisense Android TV", "Hisense"),
     PHILIPS("philips", "Philips Android TV", "Philips"),
+    REALME("realme", "Realme Smart TV", "Realme"),
+    ONEPLUS("oneplus", "OnePlus TV", "OnePlus"),
+    VU("vu", "Vu Android / GloLED TV", "Vu"),
+    KODAK("kodak", "Kodak Smart TV", "Kodak"),
     NVIDIA_SHIELD("shield", "NVIDIA Shield TV", "Shield"),
     AMAZON_FIRE("fire_tv", "Amazon Fire TV", "Fire TV");
 
     companion object {
         fun fromId(id: String): TvBrand = entries.firstOrNull { it.id == id } ?: GOOGLE_TV
+
+        fun detectFromManufacturer(rawManufacturer: String, rawModel: String = ""): TvBrand {
+            val combined = "$rawManufacturer $rawModel".lowercase()
+            return when {
+                "sony" in combined || "bravia" in combined -> SONY_BRAVIA
+                "tcl" in combined -> TCL
+                "xiaomi" in combined || "mitv" in combined || "redmi" in combined -> XIAOMI
+                "hisense" in combined -> HISENSE
+                "philips" in combined || "tpv" in combined -> PHILIPS
+                "realme" in combined -> REALME
+                "oneplus" in combined -> ONEPLUS
+                "vu" in combined -> VU
+                "kodak" in combined -> KODAK
+                "nvidia" in combined || "shield" in combined -> NVIDIA_SHIELD
+                "amazon" in combined || "aft" in combined -> AMAZON_FIRE
+                else -> GOOGLE_TV
+            }
+        }
     }
+}
+
+enum class RiskLevel(val label: String) {
+    SAFE_GREEN("Safe"),
+    OPTIONAL_YELLOW("Optional"),
+    CRITICAL_RED("Protected")
 }
 
 enum class DebloatCategory(
@@ -31,25 +59,25 @@ enum class DebloatCategory(
     SPONSORED_ADS(
         id = "ads",
         title = "Sponsored Ads & Recommendations",
-        subtitle = "Home screen content promos, sponsored rows, and ad engines",
+        subtitle = "Home screen promos, sponsored rows, retail demos & ad engines",
         defaultEnabled = true
     ),
     TELEMETRY(
         id = "telemetry",
         title = "Telemetry & Tracking",
-        subtitle = "OEM usage diagnostics, analytics daemons, and crash loggers",
+        subtitle = "OEM usage diagnostics, ACR analytics daemons & crash loggers",
         defaultEnabled = true
     ),
     PRELOADED_BLOAT(
         id = "bloat",
         title = "Preloaded Bloatware",
-        subtitle = "Unused OEM stores, regional trial apps, and screensaver promos",
+        subtitle = "Unused OEM stores, regional trial apps & screensaver promos",
         defaultEnabled = true
     ),
     OPTIONAL_SYSTEM(
         id = "optional",
         title = "Optional System Toggles",
-        subtitle = "Voice assistant, built-in Cast receiver, and OTA updater",
+        subtitle = "Voice assistant, built-in Cast receiver, setup wizard & OTA updater",
         defaultEnabled = false
     )
 }
@@ -62,32 +90,18 @@ data class DebloatPackageRule(
     val category: DebloatCategory,
     val brands: Set<TvBrand>,
     val estimatedRamMb: Int,
+    val riskLevel: RiskLevel = RiskLevel.SAFE_GREEN,
     val isWifiSetupTrap: Boolean = false,
     val isStockLauncher: Boolean = false
 )
-
-enum class AppThemeAccent(
-    val id: String,
-    val label: String,
-    val subtitle: String
-) {
-    ELECTRIC_CYAN("cyan", "Electric Cyan", "Luminous OLED cyan & aqua"),
-    AURORA_EMERALD("emerald", "Aurora Emerald", "Northern lights green & sky"),
-    CINEMA_CRIMSON("crimson", "Cinema Crimson", "Theater ruby & warm coral"),
-    SOLAR_AMBER("amber", "Solar Amber", "Golden OLED amber & copper"),
-    ROYAL_VIOLET("violet", "Royal Violet", "Deep amethyst & magenta glow");
-
-    companion object {
-        fun fromId(id: String): AppThemeAccent = entries.firstOrNull { it.id == id } ?: ELECTRIC_CYAN
-    }
-}
 
 enum class SurfaceMode(
     val id: String,
     val label: String
 ) {
-    OLED_MIDNIGHT("oled", "OLED Midnight"),
-    DAYLIGHT("light", "Clean Daylight"),
+    OLED_MIDNIGHT("oled", "OLED Dark"),
+    CARTOON_POP("cartoon", "Cartoon Pop"),
+    DAYLIGHT("light", "Daylight"),
     DYNAMIC_MATERIAL_YOU("dynamic", "Material You");
 
     companion object {
@@ -108,30 +122,21 @@ enum class TvLauncherStyle(
     MINIMALIST_GRID(
         id = "grid",
         label = "Minimalist Grid",
-        description = "Pure OLED dark app grid with zero banners or distractions"
+        description = "Pure OLED dark app grid with zero banners for max speed"
     ),
     FOCUS_MODE(
         id = "focus",
-        label = "Focus Mode",
-        description = "Single calm row of 4–7 pinned favorite apps"
+        label = "Focus Row",
+        description = "Single calm centered row of 4–7 pinned favorite apps"
+    ),
+    SIDEBAR_RAIL(
+        id = "sidebar",
+        label = "Sidebar Rail",
+        description = "Left category rail (Streaming, Live TV, Games, Kids, Tools)"
     );
 
     companion object {
         fun fromId(id: String): TvLauncherStyle = entries.firstOrNull { it.id == id } ?: APPLE_TV_HERO
-    }
-}
-
-enum class TvWallpaperPreset(
-    val id: String,
-    val label: String
-) {
-    AURORA("aurora", "Aurora Horizon"),
-    GLASS("glass", "Obsidian Glass"),
-    MIDNIGHT("midnight", "Midnight Horizon"),
-    CUSTOM_PHOTO("custom", "Custom Photo");
-
-    companion object {
-        fun fromId(id: String): TvWallpaperPreset = entries.firstOrNull { it.id == id } ?: AURORA
     }
 }
 
@@ -140,26 +145,78 @@ enum class BootTarget(
     val label: String,
     val adbActionHint: String
 ) {
-    MY_TV_HOME("home", "My TV Clean Home", "Opens My TV 60fps launcher on power-on"),
-    HDMI_1("hdmi1", "Boot to HDMI 1", "Jumps directly to HDMI 1 input source"),
-    LIVE_TV("live_tv", "Boot to Live TV", "Launches TV tuner / Live Channels on boot");
+    MY_TV_HOME("home", "My TV Home", "Opens My TV 60fps launcher on power-on"),
+    HDMI_1("hdmi1", "HDMI 1", "Jumps directly to HDMI 1 input source"),
+    LIVE_TV("live_tv", "Live TV", "Launches TV tuner / Live Channels on boot"),
+    FAVORITE_APP("fav_app", "Favorite App", "Launches your pinned favorite streaming app");
 
     companion object {
         fun fromId(id: String): BootTarget = entries.firstOrNull { it.id == id } ?: MY_TV_HOME
     }
 }
 
+enum class PrivateDnsPreset(
+    val id: String,
+    val label: String,
+    val hostname: String,
+    val description: String
+) {
+    OFF("off", "Off (Default)", "", "Use router ISP DNS"),
+    ADGUARD("adguard", "AdGuard Ad-Block", "dns.adguard-dns.com", "Blocks in-app ads & trackers TV-wide"),
+    CLOUDFLARE("cloudflare", "Cloudflare 1.1.1.1", "1dot1dot1dot1.cloudflare-dns.com", "Ultra-fast low-latency DNS"),
+    QUAD9("quad9", "Quad9 Security", "dns.quad9.net", "Blocks malware & phishing domains"),
+    NEXTDNS("nextdns", "NextDNS", "dns.nextdns.io", "Privacy-focused encrypted DoT DNS");
+
+    companion object {
+        fun fromId(id: String): PrivateDnsPreset = entries.firstOrNull { it.id == id } ?: OFF
+    }
+}
+
+@Immutable
+data class MacroPreset(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val emoji: String
+)
+
+@Immutable
+data class TvHardwareTelemetry(
+    val freeRamMb: Int = 0,
+    val totalRamMb: Int = 0,
+    val cpuTempC: Float = 0f,
+    val storageFreeText: String = "--",
+    val storageUsedPercent: Int = 0,
+    val wifiRssiDbm: Int = 0,
+    val wifiLinkMbps: Int = 0,
+    val wifiBand: String = "--",
+    val uptimeText: String = "--",
+    val activeDnsMode: String = "Default",
+    val bluetoothDevices: List<String> = emptyList(),
+    val lowBatteryAlert: String? = null,
+    val healthScore: Int = 72,
+    val lastUpdatedAt: String = ""
+)
+
 @Immutable
 data class ThemeAndLauncherConfig(
-    val accent: AppThemeAccent = AppThemeAccent.ELECTRIC_CYAN,
-    val surfaceMode: SurfaceMode = SurfaceMode.OLED_MIDNIGHT,
+    val themeId: String = "electric_cyan",
+    val surfaceMode: SurfaceMode = SurfaceMode.CARTOON_POP,
+    val cartoonUiEnabled: Boolean = true,
     val tvLauncherStyle: TvLauncherStyle = TvLauncherStyle.APPLE_TV_HERO,
-    val wallpaperPreset: TvWallpaperPreset = TvWallpaperPreset.AURORA,
+    val wallpaperId: String = "aurora_horizon",
     val customWallpaperPath: String = "",
     val dockCount: Int = 6,
     val pinnedPackages: List<String> = emptyList(),
     val hiddenPackages: List<String> = emptyList(),
+    val lockedPackages: List<String> = emptyList(),
     val bootTarget: BootTarget = BootTarget.MY_TV_HOME,
+    val autoConnectEnabled: Boolean = true,
+    val autoMaintainOnConnect: Boolean = false,
+    val leftHandedRemote: Boolean = false,
+    val oledPixelShiftEnabled: Boolean = true,
+    val kidsModeEnabled: Boolean = false,
+    val parentalPin: String = "1234",
     val homeKeyInterceptorEnabled: Boolean = false
 )
 
@@ -215,4 +272,13 @@ data class BrandSetupGuide(
     val defaultPort: Int,
     val supportsWirelessPairing: Boolean,
     val steps: List<SetupGuideStep>
+)
+
+@Immutable
+data class AiChatMessage(
+    val id: Long,
+    val isUser: Boolean,
+    val text: String,
+    val executedActions: List<String> = emptyList(),
+    val isError: Boolean = false
 )

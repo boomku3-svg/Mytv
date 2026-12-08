@@ -8,12 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.data.model.AppThemeAccent
 import com.example.data.model.BootTarget
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvLauncherStyle
-import com.example.data.model.TvWallpaperPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -25,30 +23,46 @@ private val Context.myTvDataStore: DataStore<Preferences> by preferencesDataStor
 class PreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val ACCENT = stringPreferencesKey("theme_accent")
+        val THEME_ID = stringPreferencesKey("theme_preset_id")
         val SURFACE_MODE = stringPreferencesKey("surface_mode")
+        val CARTOON_UI = booleanPreferencesKey("cartoon_ui_enabled")
         val TV_LAYOUT = stringPreferencesKey("tv_layout_style")
-        val WALLPAPER_PRESET = stringPreferencesKey("wallpaper_preset")
+        val WALLPAPER_ID = stringPreferencesKey("wallpaper_id")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val DOCK_COUNT = intPreferencesKey("dock_count")
         val PINNED_PACKAGES = stringPreferencesKey("pinned_packages_csv")
         val HIDDEN_PACKAGES = stringPreferencesKey("hidden_packages_csv")
+        val LOCKED_PACKAGES = stringPreferencesKey("locked_packages_csv")
         val BOOT_TARGET = stringPreferencesKey("boot_target")
+        val AUTO_CONNECT = booleanPreferencesKey("auto_connect_enabled")
+        val AUTO_MAINTAIN = booleanPreferencesKey("auto_maintain_on_connect")
+        val LEFT_HANDED = booleanPreferencesKey("left_handed_remote")
+        val OLED_PIXEL_SHIFT = booleanPreferencesKey("oled_pixel_shift")
+        val KIDS_MODE = booleanPreferencesKey("kids_mode_enabled")
+        val PARENTAL_PIN = stringPreferencesKey("parental_pin")
         val HOME_KEY_INTERCEPTOR = booleanPreferencesKey("home_key_interceptor")
         val SELECTED_BRAND = stringPreferencesKey("selected_tv_brand")
     }
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
         ThemeAndLauncherConfig(
-            accent = AppThemeAccent.fromId(prefs[Keys.ACCENT] ?: AppThemeAccent.ELECTRIC_CYAN.id),
-            surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.OLED_MIDNIGHT.id),
+            themeId = prefs[Keys.THEME_ID] ?: "cartoon_bubblegum",
+            surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.CARTOON_POP.id),
+            cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: true,
             tvLauncherStyle = TvLauncherStyle.fromId(prefs[Keys.TV_LAYOUT] ?: TvLauncherStyle.APPLE_TV_HERO.id),
-            wallpaperPreset = TvWallpaperPreset.fromId(prefs[Keys.WALLPAPER_PRESET] ?: TvWallpaperPreset.AURORA.id),
+            wallpaperId = prefs[Keys.WALLPAPER_ID] ?: "aurora_horizon",
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
             dockCount = (prefs[Keys.DOCK_COUNT] ?: 6).coerceIn(4, 7),
             pinnedPackages = decodeCsv(prefs[Keys.PINNED_PACKAGES]),
             hiddenPackages = decodeCsv(prefs[Keys.HIDDEN_PACKAGES]),
+            lockedPackages = decodeCsv(prefs[Keys.LOCKED_PACKAGES]),
             bootTarget = BootTarget.fromId(prefs[Keys.BOOT_TARGET] ?: BootTarget.MY_TV_HOME.id),
+            autoConnectEnabled = prefs[Keys.AUTO_CONNECT] ?: true,
+            autoMaintainOnConnect = prefs[Keys.AUTO_MAINTAIN] ?: false,
+            leftHandedRemote = prefs[Keys.LEFT_HANDED] ?: false,
+            oledPixelShiftEnabled = prefs[Keys.OLED_PIXEL_SHIFT] ?: true,
+            kidsModeEnabled = prefs[Keys.KIDS_MODE] ?: false,
+            parentalPin = prefs[Keys.PARENTAL_PIN] ?: "1234",
             homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false
         )
     }
@@ -57,24 +71,32 @@ class PreferencesRepository(private val context: Context) {
         prefs[Keys.SELECTED_BRAND] ?: "google_tv"
     }
 
-    suspend fun setAccent(accent: AppThemeAccent) {
-        context.myTvDataStore.edit { it[Keys.ACCENT] = accent.id }
+    suspend fun setThemeId(themeId: String) {
+        context.myTvDataStore.edit { it[Keys.THEME_ID] = themeId }
     }
 
     suspend fun setSurfaceMode(mode: SurfaceMode) {
-        context.myTvDataStore.edit { it[Keys.SURFACE_MODE] = mode.id }
+        context.myTvDataStore.edit {
+            it[Keys.SURFACE_MODE] = mode.id
+            it[Keys.CARTOON_UI] = (mode == SurfaceMode.CARTOON_POP)
+        }
+    }
+
+    suspend fun setCartoonUiEnabled(enabled: Boolean) {
+        context.myTvDataStore.edit {
+            it[Keys.CARTOON_UI] = enabled
+            if (enabled) it[Keys.SURFACE_MODE] = SurfaceMode.CARTOON_POP.id
+        }
     }
 
     suspend fun setTvLauncherStyle(style: TvLauncherStyle) {
         context.myTvDataStore.edit { it[Keys.TV_LAYOUT] = style.id }
     }
 
-    suspend fun setWallpaperPreset(preset: TvWallpaperPreset, customPath: String? = null) {
+    suspend fun setWallpaperId(wallpaperId: String, customPath: String? = null) {
         context.myTvDataStore.edit {
-            it[Keys.WALLPAPER_PRESET] = preset.id
-            if (customPath != null) {
-                it[Keys.CUSTOM_WALLPAPER_PATH] = customPath
-            }
+            it[Keys.WALLPAPER_ID] = wallpaperId
+            if (customPath != null) it[Keys.CUSTOM_WALLPAPER_PATH] = customPath
         }
     }
 
@@ -90,61 +112,90 @@ class PreferencesRepository(private val context: Context) {
         context.myTvDataStore.edit { it[Keys.HIDDEN_PACKAGES] = packages.distinct().joinToString(",") }
     }
 
+    suspend fun setLockedPackages(packages: List<String>) {
+        context.myTvDataStore.edit { it[Keys.LOCKED_PACKAGES] = packages.distinct().joinToString(",") }
+    }
+
     suspend fun setBootTarget(target: BootTarget) {
         context.myTvDataStore.edit { it[Keys.BOOT_TARGET] = target.id }
     }
 
-    suspend fun setHomeKeyInterceptor(enabled: Boolean) {
-        context.myTvDataStore.edit { it[Keys.HOME_KEY_INTERCEPTOR] = enabled }
+    suspend fun setAutoConnect(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.AUTO_CONNECT] = enabled }
+    }
+
+    suspend fun setAutoMaintain(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.AUTO_MAINTAIN] = enabled }
+    }
+
+    suspend fun setLeftHandedRemote(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.LEFT_HANDED] = enabled }
+    }
+
+    suspend fun setOledPixelShift(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.OLED_PIXEL_SHIFT] = enabled }
+    }
+
+    suspend fun setKidsMode(enabled: Boolean, pin: String? = null) {
+        context.myTvDataStore.edit {
+            it[Keys.KIDS_MODE] = enabled
+            if (!pin.isNullOrBlank() && pin.length == 4) {
+                it[Keys.PARENTAL_PIN] = pin
+            }
+        }
     }
 
     suspend fun setSelectedBrand(brandId: String) {
         context.myTvDataStore.edit { it[Keys.SELECTED_BRAND] = brandId }
     }
 
-    /**
-     * Builds the portable JSON configuration pushed to `/sdcard/Download/MyTV/config.json`
-     * on the Android TV so the TV Launcher updates themes & dock remotely without rebuilding.
-     */
     fun serializeConfigToJson(config: ThemeAndLauncherConfig): String {
-        val root = JSONObject().apply {
-            put("accent", config.accent.id)
+        return JSONObject().apply {
+            put("themeId", config.themeId)
             put("surfaceMode", config.surfaceMode.id)
+            put("cartoonUiEnabled", config.cartoonUiEnabled)
             put("tvLauncherStyle", config.tvLauncherStyle.id)
-            put("wallpaperPreset", config.wallpaperPreset.id)
+            put("wallpaperId", config.wallpaperId)
             put("customWallpaperPath", config.customWallpaperPath)
             put("dockCount", config.dockCount)
             put("bootTarget", config.bootTarget.id)
+            put("oledPixelShiftEnabled", config.oledPixelShiftEnabled)
+            put("kidsModeEnabled", config.kidsModeEnabled)
+            put("parentalPin", config.parentalPin)
             put("pinnedPackages", JSONArray(config.pinnedPackages))
             put("hiddenPackages", JSONArray(config.hiddenPackages))
-        }
-        return root.toString(2)
+            put("lockedPackages", JSONArray(config.lockedPackages))
+        }.toString(2)
     }
 
-    /**
-     * Reads remote config pushed via ADB to `/sdcard/Download/MyTV/config.json` when running in TV mode.
-     */
     suspend fun syncFromExternalTvConfigIfPresent(): Boolean {
         val externalConfigFile = File("/sdcard/Download/MyTV/config.json")
         if (!externalConfigFile.exists() || !externalConfigFile.canRead()) return false
         return runCatching {
             val json = JSONObject(externalConfigFile.readText())
             context.myTvDataStore.edit { prefs ->
-                if (json.has("accent")) prefs[Keys.ACCENT] = json.getString("accent")
+                if (json.has("themeId")) prefs[Keys.THEME_ID] = json.getString("themeId")
                 if (json.has("surfaceMode")) prefs[Keys.SURFACE_MODE] = json.getString("surfaceMode")
+                if (json.has("cartoonUiEnabled")) prefs[Keys.CARTOON_UI] = json.getBoolean("cartoonUiEnabled")
                 if (json.has("tvLauncherStyle")) prefs[Keys.TV_LAYOUT] = json.getString("tvLauncherStyle")
-                if (json.has("wallpaperPreset")) prefs[Keys.WALLPAPER_PRESET] = json.getString("wallpaperPreset")
+                if (json.has("wallpaperId")) prefs[Keys.WALLPAPER_ID] = json.getString("wallpaperId")
+                if (json.has("customWallpaperPath")) prefs[Keys.CUSTOM_WALLPAPER_PATH] = json.getString("customWallpaperPath")
                 if (json.has("dockCount")) prefs[Keys.DOCK_COUNT] = json.getInt("dockCount").coerceIn(4, 7)
                 if (json.has("bootTarget")) prefs[Keys.BOOT_TARGET] = json.getString("bootTarget")
+                if (json.has("oledPixelShiftEnabled")) prefs[Keys.OLED_PIXEL_SHIFT] = json.getBoolean("oledPixelShiftEnabled")
+                if (json.has("kidsModeEnabled")) prefs[Keys.KIDS_MODE] = json.getBoolean("kidsModeEnabled")
+                if (json.has("parentalPin")) prefs[Keys.PARENTAL_PIN] = json.getString("parentalPin")
                 if (json.has("pinnedPackages")) {
                     val arr = json.getJSONArray("pinnedPackages")
-                    val list = List(arr.length()) { arr.getString(it) }
-                    prefs[Keys.PINNED_PACKAGES] = list.joinToString(",")
+                    prefs[Keys.PINNED_PACKAGES] = List(arr.length()) { arr.getString(it) }.joinToString(",")
                 }
                 if (json.has("hiddenPackages")) {
                     val arr = json.getJSONArray("hiddenPackages")
-                    val list = List(arr.length()) { arr.getString(it) }
-                    prefs[Keys.HIDDEN_PACKAGES] = list.joinToString(",")
+                    prefs[Keys.HIDDEN_PACKAGES] = List(arr.length()) { arr.getString(it) }.joinToString(",")
+                }
+                if (json.has("lockedPackages")) {
+                    val arr = json.getJSONArray("lockedPackages")
+                    prefs[Keys.LOCKED_PACKAGES] = List(arr.length()) { arr.getString(it) }.joinToString(",")
                 }
             }
             true
