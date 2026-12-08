@@ -1,6 +1,8 @@
 package com.example.adb
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -23,10 +25,20 @@ import java.net.Socket
 
 /**
  * Discovers Android TV / Google TV devices on local Wi-Fi using:
- * 1) Android NsdManager (mDNS) for _adb._tcp. and _adb-tls-connect._tcp.
+ * 1) Android NsdManager (mDNS) for _adb._tcp., _adb-tls-connect._tcp., and _adb-tls-pairing._tcp.
  * 2) Fast parallel subnet scan across port 5555 (200ms timeout) as fallback.
  */
 class TvNetworkDiscovery(private val context: Context) {
+
+    fun isWifiConnected(): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(getLocalIpv4Address() != null)
+    }
 
     fun discoverViaMdns(): Flow<DiscoveredTv> = callbackFlow {
         val nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
@@ -39,7 +51,7 @@ class TvNetworkDiscovery(private val context: Context) {
         }.getOrNull()
 
         val listeners = mutableListOf<NsdManager.DiscoveryListener>()
-        val serviceTypes = listOf("_adb._tcp.", "_adb-tls-connect._tcp.")
+        val serviceTypes = listOf("_adb._tcp.", "_adb-tls-connect._tcp.", "_adb-tls-pairing._tcp.")
 
         if (nsdManager != null) {
             for (serviceType in serviceTypes) {
@@ -60,12 +72,17 @@ class TvNetworkDiscovery(private val context: Context) {
                                     val hostIp = resolved.host?.hostAddress ?: return
                                     val port = resolved.port.takeIf { it > 0 } ?: 5555
                                     val isTls = serviceType.contains("tls")
+                                    val source = when {
+                                        serviceType.contains("pairing") -> "Android 11+ Pairing Port"
+                                        isTls -> "Android 11+ Wireless ADB"
+                                        else -> "mDNS ADB"
+                                    }
                                     trySend(
                                         DiscoveredTv(
                                             ipAddress = hostIp,
                                             port = port,
                                             name = resolved.serviceName.ifBlank { "Android TV ($hostIp)" },
-                                            discoverySource = if (isTls) "mDNS Wireless Debugging" else "mDNS ADB",
+                                            discoverySource = source,
                                             isTls = isTls
                                         )
                                     )
@@ -91,9 +108,6 @@ class TvNetworkDiscovery(private val context: Context) {
         }
     }.flowOn(Dispatchers.IO)
 
-    /**
-     * Scans local /24 subnet on TCP port 5555 with 200ms timeout to catch TVs that don't broadcast mDNS.
-     */
     suspend fun scanLocalSubnet(
         port: Int = 5555,
         onFound: (DiscoveredTv) -> Unit

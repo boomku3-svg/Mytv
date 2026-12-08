@@ -198,11 +198,25 @@ data class TvHardwareTelemetry(
     val lastUpdatedAt: String = ""
 )
 
+enum class RemoteButtonSlot(
+    val keyCode: Int,
+    val label: String,
+    val hint: String
+) {
+    PROG_RED(183, "Red Button", "Color key on TV remote"),
+    PROG_GREEN(184, "Green Button", "Color key on TV remote"),
+    PROG_YELLOW(185, "Yellow Button", "Color key on TV remote"),
+    PROG_BLUE(186, "Blue Button", "Color key on TV remote"),
+    APP_BUTTON_1(188, "Netflix / App Key 1", "OEM streaming shortcut key"),
+    APP_BUTTON_2(189, "Prime / App Key 2", "OEM streaming shortcut key"),
+    TV_GUIDE(172, "Live Guide Key", "TV Guide / EPG hardware key")
+}
+
 @Immutable
 data class ThemeAndLauncherConfig(
-    val themeId: String = "electric_cyan",
-    val surfaceMode: SurfaceMode = SurfaceMode.CARTOON_POP,
-    val cartoonUiEnabled: Boolean = true,
+    val themeId: String = "aurora_emerald",
+    val surfaceMode: SurfaceMode = SurfaceMode.OLED_MIDNIGHT,
+    val cartoonUiEnabled: Boolean = false,
     val tvLauncherStyle: TvLauncherStyle = TvLauncherStyle.APPLE_TV_HERO,
     val wallpaperId: String = "aurora_horizon",
     val customWallpaperPath: String = "",
@@ -213,11 +227,13 @@ data class ThemeAndLauncherConfig(
     val bootTarget: BootTarget = BootTarget.MY_TV_HOME,
     val autoConnectEnabled: Boolean = true,
     val autoMaintainOnConnect: Boolean = false,
+    val liveMirrorAutoEnabled: Boolean = true,
     val leftHandedRemote: Boolean = false,
     val oledPixelShiftEnabled: Boolean = true,
     val kidsModeEnabled: Boolean = false,
     val parentalPin: String = "1234",
-    val homeKeyInterceptorEnabled: Boolean = false
+    val homeKeyInterceptorEnabled: Boolean = false,
+    val buttonRemaps: Map<Int, String> = emptyMap()
 )
 
 @Immutable

@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Prepare debug keystore
+      - name: Prepare debug & release keystores
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
@@ -36,6 +36,17 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          if [ ! -f my-upload-key.jks ]; then
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass mytvrelease123 \
+              -alias upload \
+              -keypass mytvrelease123 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=My TV,O=My TV,C=US"
+          fi
 
       - name: Accept Android SDK licenses
         run: |
@@ -46,12 +57,26 @@ jobs:
         with:
           gradle-version: 9.3.1
 
+      - name: Build Compact R8 Release APK (~5-7 MB)
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: mytvrelease123
+          KEY_PASSWORD: mytvrelease123
+        run: gradle :app:assembleRelease --no-daemon
+
       - name: Build My TV Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Upload My TV APK
+      - name: Upload Compact Small Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: MyTV-APK
+          name: MyTV-Small-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload My TV Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyTV-Debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

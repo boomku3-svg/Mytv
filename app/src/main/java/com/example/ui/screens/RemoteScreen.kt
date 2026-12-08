@@ -7,7 +7,6 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -54,7 +53,6 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -63,7 +61,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -88,7 +85,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.adb.AdbKeyEvents
 import com.example.ui.components.CartoonPopCard
+import com.example.ui.components.LiveTvMirrorCard
 import com.example.ui.theme.LocalMyTvColors
+import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
 import com.example.viewmodel.RemoteInputMode
 
@@ -102,6 +101,8 @@ fun RemoteScreen(
     onSendKey: (keyCode: Int, label: String) -> Unit,
     onSendText: (String) -> Unit,
     onAirMouseTap: (Float, Float) -> Unit,
+    onToggleLiveMirrorPause: () -> Unit,
+    onRefreshLiveMirror: () -> Unit,
     onKillForegroundApp: () -> Unit,
     onCaptureScreenshot: () -> Unit,
     onDismissScreenshot: () -> Unit,
@@ -131,7 +132,6 @@ fun RemoteScreen(
         onSendKey(code, label)
     }
 
-    // TV Screenshot Preview Modal
     uiState.tvScreenshotBytes?.let { bytes ->
         val bmp = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
         AlertDialog(
@@ -181,7 +181,24 @@ fun RemoteScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top Utility Bar (Power, Screenshot, Kill Frozen App, Left-Handed Flip, WoL)
+        // Live Auto-Refreshing TV Screen View right above the Remote!
+        if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
+            item {
+                LiveTvMirrorCard(
+                    tvName = uiState.connectedTvName.ifBlank { "Android TV" },
+                    frameBytes = uiState.liveMirrorFrameBytes,
+                    isPaused = uiState.liveMirrorPaused,
+                    updatedAt = uiState.liveMirrorUpdatedAt,
+                    errorMessage = uiState.liveMirrorError,
+                    onTogglePause = onToggleLiveMirrorPause,
+                    onRefreshNow = onRefreshLiveMirror,
+                    onTapScreen = onAirMouseTap,
+                    onSendKey = onSendKey
+                )
+            }
+        }
+
+        // Top Utility Bar
         item {
             CartoonPopCard {
                 Row(
@@ -358,7 +375,6 @@ fun RemoteScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Navigation + Volume Row (flips order when leftHanded == true)
                 val navButtons: @Composable () -> Unit = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BACK, "BACK") }, modifier = Modifier.size(50.dp).testTag("remote_back")) {
@@ -396,7 +412,6 @@ fun RemoteScreen(
 
                 Spacer(Modifier.height(10.dp))
 
-                // Media Transport + Subtitles / Audio / HDMI
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_REWIND, "REW") }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.FastRewind, contentDescription = "Rewind")
@@ -424,7 +439,7 @@ fun RemoteScreen(
             }
         }
 
-        // Collapsible 0–9 Numpad
+        // Collapsible 0-9 Numpad
         item {
             AnimatedVisibility(visible = showNumpad) {
                 CartoonPopCard {

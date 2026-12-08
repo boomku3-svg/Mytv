@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,9 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Security
@@ -56,9 +61,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.PendingRestoreTaskEntity
 import com.example.data.local.RestoreSnapshotEntity
@@ -88,6 +97,8 @@ fun DebloatScreen(
     onConfirmIncludeWifiTrap: () -> Unit,
     onRunOtaAudit: () -> Unit,
     onUndoRestore: (RestoreSnapshotEntity) -> Unit,
+    onExportProfileJson: (Uri) -> Unit,
+    onImportProfileJson: (Uri) -> Unit,
     onDisableUsbDebugging: () -> Unit,
     onDeepTrimCache: () -> Unit,
     onCleanOrphanApks: () -> Unit,
@@ -108,8 +119,19 @@ fun DebloatScreen(
     }
     val estRamMb = remember(selectedRules) { selectedRules.sumOf { it.estimatedRamMb } }
     var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
-    var showProTuners by rememberSaveable { mutableStateOf(true) }
+    var showProTuners by rememberSaveable { mutableStateOf(false) }
     var appsOnlyChecked by rememberSaveable { mutableStateOf(false) }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) onExportProfileJson(uri)
+    }
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportProfileJson(uri)
+    }
 
     if (uiState.wifiTrapWarningVisible) {
         AlertDialog(
@@ -133,27 +155,107 @@ fun DebloatScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 12-Brand Smart Selector
-        item {
-            CartoonPopCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Security, contentDescription = null, tint = extended.success)
-                    Text("12-Brand Anti-Brick Debloater", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+        // 1. Celebratory Mascot Scorecard after cleaning
+        uiState.lastDebloatSummary?.let { summary ->
+            item {
+                CartoonPopCard(borderColor = extended.success) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_mytv_mascot_1796761169040),
+                            contentDescription = "Happy My TV Mascot",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(60.dp).clip(RoundedCornerShape(16.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Your TV is clean!", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = extended.success)
+                            Text(
+                                "${summary.disabledCount} bloat apps off • ~${summary.ramFreedMb} MB RAM freed • Backup #${summary.snapshotId} saved",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
+            }
+        }
+
+        // 2. CleanYourTV-Style Step 2 Summary Card ("We found X things to switch off" -> "Make it clean")
+        item {
+            CartoonPopCard(borderColor = extended.glowStart) {
                 Text(
-                    "Hardcoded whitelist locks Settings, SystemUI, Play Store, Bluetooth & Wi-Fi.",
+                    text = "Step 2 • Analyse (${uiState.selectedBrand.shortName})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = extended.glowStart
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "We found ${selectedRules.size} things to switch off",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "Est. +$estRamMb MB RAM freed • Pre-flight backup created automatically",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(TvBrand.entries, key = { it.id }) { brand ->
-                        FilterChip(
-                            selected = uiState.selectedBrand == brand,
-                            onClick = { onSelectBrand(brand) },
-                            label = { Text(brand.shortName) },
-                            modifier = Modifier.testTag("brand_chip_${brand.id}")
-                        )
+                Spacer(Modifier.height(12.dp))
+
+                val summaryRows = listOf(
+                    "Adverts" to "off",
+                    "Tracking" to "off",
+                    "Apps nobody asked for" to "off",
+                    "Brand extras" to "off",
+                    "Your apps" to "stay"
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    summaryRows.forEach { (label, status) ->
+                        val isStay = status == "stay"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isStay) MaterialTheme.colorScheme.onSurfaceVariant else extended.glowStart
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onRunOptimize,
+                        enabled = !uiState.isBusy,
+                        modifier = Modifier.weight(1.3f).height(48.dp).testTag("run_safe_debloat_button")
+                    ) {
+                        Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Make it clean", fontWeight = FontWeight.ExtraBold)
+                    }
+                    FilledTonalButton(
+                        onClick = onRunOtaAudit,
+                        enabled = !uiState.isBusy,
+                        modifier = Modifier.weight(0.9f).height(48.dp).testTag("run_ota_audit_button")
+                    ) {
+                        Icon(Icons.Filled.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Check TV")
                     }
                 }
             }
@@ -173,45 +275,52 @@ fun DebloatScreen(
             }
         }
 
-        // Primary One-Tap Safe Debloat CTA + OTA Auditor
+        // 3. 12-Brand Smart Selector + Shareable JSON Export / Import
         item {
-            CartoonPopCard(borderColor = extended.glowStart) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("${selectedRules.size} packages selected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                        Text("Est. +$estRamMb MB RAM freed • Auto pre-flight backup", style = MaterialTheme.typography.bodySmall, color = extended.success)
-                    }
-                    Icon(Icons.Filled.CleaningServices, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(28.dp))
+            CartoonPopCard {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Security, contentDescription = null, tint = extended.success)
+                    Text("12-Brand Profile & JSON Share", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = onRunOptimize,
-                        enabled = !uiState.isBusy,
-                        modifier = Modifier.weight(1.2f).testTag("run_safe_debloat_button")
-                    ) {
-                        Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Backup & Clean TV")
+                Text(
+                    "Hardcoded Anti-Brick Shield locks Settings, SystemUI, Play Store, Bluetooth & Wi-Fi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(TvBrand.entries, key = { it.id }) { brand ->
+                        FilterChip(
+                            selected = uiState.selectedBrand == brand,
+                            onClick = { onSelectBrand(brand) },
+                            label = { Text(brand.shortName) },
+                            modifier = Modifier.testTag("brand_chip_${brand.id}")
+                        )
                     }
-                    FilledTonalButton(
-                        onClick = onRunOtaAudit,
-                        enabled = !uiState.isBusy,
-                        modifier = Modifier.weight(0.9f).testTag("run_ota_audit_button")
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { exportJsonLauncher.launch("mytv_${uiState.selectedBrand.id}_debloat.json") },
+                        modifier = Modifier.weight(1f).testTag("export_debloat_json_button")
                     ) {
-                        Icon(Icons.Filled.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("OTA Audit")
+                        Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Export JSON")
+                    }
+                    OutlinedButton(
+                        onClick = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f).testTag("import_debloat_json_button")
+                    ) {
+                        Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Import JSON")
                     }
                 }
             }
         }
 
-        // Deep Clean & Speed Tuner Deck (Module 1 Pro Features)
+        // 4. Deep Clean & Speed Tuner Deck
         item {
             CartoonPopCard {
                 Row(
@@ -254,7 +363,6 @@ fun DebloatScreen(
                             )
                         }
 
-                        // Animation Speed
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.Speed, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(16.dp))
                             Text("Animation Speed", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -267,7 +375,6 @@ fun DebloatScreen(
                             }
                         }
 
-                        // Display DPI & Overscan
                         Text("Display DPI & Overscan Calibration", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(240 to "240 DPI Sharp", 280 to "280 DPI", 320 to "320 DPI Stock", null to "Reset DPI").forEach { (dpi, label) ->
@@ -279,7 +386,6 @@ fun DebloatScreen(
                             OutlinedButton(onClick = { onSetOverscan(0) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Reset Overscan") }
                         }
 
-                        // Sleep Timer & Background Process Cap
                         Text("Sleep Timer & RAM Background Cap", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { onSetSleepTimer(0) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Keep Awake") }
@@ -293,7 +399,7 @@ fun DebloatScreen(
             }
         }
 
-        // Risk-Coded Debloat Categories
+        // 5. Risk-Coded Debloat Categories
         items(DebloatCategory.entries, key = { it.id }) { category ->
             val rules = brandRules.filter { it.category == category }
             if (rules.isNotEmpty()) {
@@ -355,7 +461,7 @@ fun DebloatScreen(
             }
         }
 
-        // OTA Audit Findings
+        // 6. OTA Audit Findings
         if (uiState.hasRunAudit) {
             item {
                 CartoonPopCard(borderColor = if (uiState.auditFindings.isEmpty()) extended.success else extended.warning) {
@@ -376,7 +482,7 @@ fun DebloatScreen(
             }
         }
 
-        // One-Tap Restore Snapshots & USB Power Guard
+        // 7. One-Tap Restore Snapshots & USB Power Guard
         if (snapshots.isNotEmpty() || pendingTasks.isNotEmpty()) {
             item {
                 val fmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.US) }

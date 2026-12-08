@@ -371,4 +371,124 @@ class TvProToolbox(
             }
         }
     }
+
+    /**
+     * Fast live frame grabber for Live TV Screen View inside the phone app.
+     */
+    suspend fun captureLiveMirrorFrame(): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val remote = "/data/local/tmp/mytv_live.png"
+        val cap = adbClient.shell("screencap -p $remote")
+        if (!cap.success) {
+            return@withContext Result.failure(IllegalStateException(cap.errorMessage ?: "Frame capture failed"))
+        }
+        adbClient.pullBytes(remote)
+    }
+
+    /**
+     * Batch-uninstalls multiple user apps sequentially with Anti-Brick Shield enforcement.
+     */
+    suspend fun batchUninstallUserApps(
+        packages: List<String>,
+        onProgress: (String, Float) -> Unit,
+        onLog: (String, String, Boolean) -> Unit
+    ): Int {
+        var removed = 0
+        val total = packages.size.coerceAtLeast(1)
+        packages.forEachIndexed { idx, pkg ->
+            onProgress("Uninstalling $pkg (${idx + 1}/$total)...", (idx + 1f) / total)
+            if (com.example.data.catalog.DebloatCatalog.isProtectedPackage(pkg)) {
+                onLog("ANTI-BRICK SHIELD", "Blocked uninstall of protected $pkg", true)
+            } else {
+                val res = adbClient.shell("pm uninstall --user 0 $pkg")
+                val ok = res.success && res.output.contains("Success", ignoreCase = true)
+                if (ok) removed++
+                onLog("pm uninstall --user 0 $pkg", res.output.ifBlank { res.errorMessage ?: "Done" }, !ok)
+            }
+        }
+        return removed
+    }
+
+    /**
+     * Pulls an installed TV app's base .apk back to phone cache for SAF backup saving.
+     */
+    suspend fun pullInstalledApkToTempFile(
+        packageName: String,
+        onLog: (String, String, Boolean) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pathOut = adbClient.shell("pm path $packageName").output
+            val apkPath = pathOut.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("package:") }
+                ?.removePrefix("package:")
+                ?.trim()
+                ?: error("Could not locate APK path on TV for $packageName")
+
+            val bytes = adbClient.pullBytes(apkPath).getOrThrow()
+            val outFile = File(context.cacheDir, "${packageName.substringAfterLast(".")}_tv_backup.apk")
+            outFile.writeBytes(bytes)
+            onLog("Pull TV APK ($packageName)", "Pulled ${bytes.size / 1024} KB from $apkPath", false)
+            outFile
+        }
+    }
+
+    /**
+     * Pushes a custom Bitmap (e.g., AI-generated 16:9 wallpaper) to TV at 1080p JPEG and syncs config.json.
+     */
+    suspend fun pushBitmapWallpaperToTv(
+        bitmap: android.graphics.Bitmap,
+        label: String,
+        config: ThemeAndLauncherConfig,
+        onLog: (String, String, Boolean) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
+        val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, 1920, 1080, true)
+        val baos = java.io.ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+        val jpegBytes = baos.toByteArray()
+        val remoteWallpaper = "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg"
+        val pushRes = adbClient.pushBytes(jpegBytes, remoteWallpaper)
+        if (pushRes.isSuccess) {
+            preferencesRepository.setWallpaperId("custom_photo", remoteWallpaper)
+            val updated = config.copy(wallpaperId = "custom_photo", customWallpaperPath = remoteWallpaper)
+            val cfgJson = preferencesRepository.serializeConfigToJson(updated)
+            adbClient.pushBytes(cfgJson.toByteArray(Charsets.UTF_8), "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+        }
+        onLog(
+            "Install AI Wallpaper → $label",
+            if (pushRes.isSuccess) "Installed 1080p AI wallpaper (${jpegBytes.size / 1024} KB) on TV!" else "Push failed",
+            pushRes.isFailure
+        )
+        pushRes.isSuccess
+    }
+
+    fun exportDebloatProfileJson(brand: TvBrand, selectedPackages: Set<String>, dnsPreset: PrivateDnsPreset): String {
+        return org.json.JSONObject().apply {
+            put("app", "My TV")
+            put("version", 3)
+            put("brandId", brand.id)
+            put("brandName", brand.displayName)
+            put("privateDns", dnsPreset.id)
+            put("exportedAt", System.currentTimeMillis())
+            put("packages", org.json.JSONArray(selectedPackages.sorted()))
+        }.toString(2)
+    }
+
+    fun parseImportedDebloatProfileJson(rawJson: String): Triple<TvBrand, Set<String>, PrivateDnsPreset> {
+        val obj = org.json.JSONObject(rawJson)
+        val brand = TvBrand.fromId(obj.optString("brandId", TvBrand.GOOGLE_TV.id))
+        val dns = PrivateDnsPreset.fromId(obj.optString("privateDns", PrivateDnsPreset.OFF.id))
+        val arr = obj.optJSONArray("packages")
+        val pkgs = buildSet {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val pkg = arr.optString(i).trim()
+                    if (pkg.isNotEmpty() && !com.example.data.catalog.DebloatCatalog.isProtectedPackage(pkg)) {
+                        add(pkg)
+                    }
+                }
+            }
+        }
+        return Triple(brand, pkgs, dns)
+    }
 }

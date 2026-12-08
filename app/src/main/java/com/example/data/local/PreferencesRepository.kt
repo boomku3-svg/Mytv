@@ -36,19 +36,21 @@ class PreferencesRepository(private val context: Context) {
         val BOOT_TARGET = stringPreferencesKey("boot_target")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect_enabled")
         val AUTO_MAINTAIN = booleanPreferencesKey("auto_maintain_on_connect")
+        val LIVE_MIRROR_AUTO = booleanPreferencesKey("live_mirror_auto_enabled")
         val LEFT_HANDED = booleanPreferencesKey("left_handed_remote")
         val OLED_PIXEL_SHIFT = booleanPreferencesKey("oled_pixel_shift")
         val KIDS_MODE = booleanPreferencesKey("kids_mode_enabled")
         val PARENTAL_PIN = stringPreferencesKey("parental_pin")
         val HOME_KEY_INTERCEPTOR = booleanPreferencesKey("home_key_interceptor")
+        val BUTTON_REMAPS = stringPreferencesKey("button_remaps_json")
         val SELECTED_BRAND = stringPreferencesKey("selected_tv_brand")
     }
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
         ThemeAndLauncherConfig(
-            themeId = prefs[Keys.THEME_ID] ?: "cartoon_bubblegum",
-            surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.CARTOON_POP.id),
-            cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: true,
+            themeId = prefs[Keys.THEME_ID] ?: "aurora_emerald",
+            surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.OLED_MIDNIGHT.id),
+            cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: false,
             tvLauncherStyle = TvLauncherStyle.fromId(prefs[Keys.TV_LAYOUT] ?: TvLauncherStyle.APPLE_TV_HERO.id),
             wallpaperId = prefs[Keys.WALLPAPER_ID] ?: "aurora_horizon",
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
@@ -59,11 +61,13 @@ class PreferencesRepository(private val context: Context) {
             bootTarget = BootTarget.fromId(prefs[Keys.BOOT_TARGET] ?: BootTarget.MY_TV_HOME.id),
             autoConnectEnabled = prefs[Keys.AUTO_CONNECT] ?: true,
             autoMaintainOnConnect = prefs[Keys.AUTO_MAINTAIN] ?: false,
+            liveMirrorAutoEnabled = prefs[Keys.LIVE_MIRROR_AUTO] ?: true,
             leftHandedRemote = prefs[Keys.LEFT_HANDED] ?: false,
             oledPixelShiftEnabled = prefs[Keys.OLED_PIXEL_SHIFT] ?: true,
             kidsModeEnabled = prefs[Keys.KIDS_MODE] ?: false,
             parentalPin = prefs[Keys.PARENTAL_PIN] ?: "1234",
-            homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false
+            homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false,
+            buttonRemaps = decodeRemaps(prefs[Keys.BUTTON_REMAPS])
         )
     }
 
@@ -85,7 +89,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setCartoonUiEnabled(enabled: Boolean) {
         context.myTvDataStore.edit {
             it[Keys.CARTOON_UI] = enabled
-            if (enabled) it[Keys.SURFACE_MODE] = SurfaceMode.CARTOON_POP.id
+            it[Keys.SURFACE_MODE] = if (enabled) SurfaceMode.CARTOON_POP.id else SurfaceMode.OLED_MIDNIGHT.id
         }
     }
 
@@ -128,6 +132,10 @@ class PreferencesRepository(private val context: Context) {
         context.myTvDataStore.edit { it[Keys.AUTO_MAINTAIN] = enabled }
     }
 
+    suspend fun setLiveMirrorAuto(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.LIVE_MIRROR_AUTO] = enabled }
+    }
+
     suspend fun setLeftHandedRemote(enabled: Boolean) {
         context.myTvDataStore.edit { it[Keys.LEFT_HANDED] = enabled }
     }
@@ -142,6 +150,14 @@ class PreferencesRepository(private val context: Context) {
             if (!pin.isNullOrBlank() && pin.length == 4) {
                 it[Keys.PARENTAL_PIN] = pin
             }
+        }
+    }
+
+    suspend fun setButtonRemap(keyCode: Int, targetAction: String?) {
+        context.myTvDataStore.edit { prefs ->
+            val map = decodeRemaps(prefs[Keys.BUTTON_REMAPS]).toMutableMap()
+            if (targetAction.isNullOrBlank()) map.remove(keyCode) else map[keyCode] = targetAction
+            prefs[Keys.BUTTON_REMAPS] = encodeRemaps(map)
         }
     }
 
@@ -165,6 +181,9 @@ class PreferencesRepository(private val context: Context) {
             put("pinnedPackages", JSONArray(config.pinnedPackages))
             put("hiddenPackages", JSONArray(config.hiddenPackages))
             put("lockedPackages", JSONArray(config.lockedPackages))
+            val remapsObj = JSONObject()
+            config.buttonRemaps.forEach { (k, v) -> remapsObj.put(k.toString(), v) }
+            put("buttonRemaps", remapsObj)
         }.toString(2)
     }
 
@@ -197,6 +216,9 @@ class PreferencesRepository(private val context: Context) {
                     val arr = json.getJSONArray("lockedPackages")
                     prefs[Keys.LOCKED_PACKAGES] = List(arr.length()) { arr.getString(it) }.joinToString(",")
                 }
+                if (json.has("buttonRemaps")) {
+                    prefs[Keys.BUTTON_REMAPS] = json.getJSONObject("buttonRemaps").toString()
+                }
             }
             true
         }.getOrDefault(false)
@@ -205,5 +227,26 @@ class PreferencesRepository(private val context: Context) {
     private fun decodeCsv(raw: String?): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun decodeRemaps(raw: String?): Map<Int, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = mutableMapOf<Int, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val code = k.toIntOrNull()
+                if (code != null) map[code] = obj.getString(k)
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeRemaps(map: Map<Int, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k.toString(), v) }
+        return obj.toString()
     }
 }

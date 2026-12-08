@@ -57,6 +57,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +71,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -181,6 +185,19 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
     val snapshots by viewModel.restoreSnapshots.collectAsStateWithLifecycle()
     val pendingTasks by viewModel.pendingRestoreTasks.collectAsStateWithLifecycle()
     val extended = LocalMyTvColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.setAppInForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -362,15 +379,24 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onStartScan = { viewModel.startDiscovery(themeConfig.autoConnectEnabled) },
                                             onStopScan = viewModel::stopDiscovery,
                                             onConnectTv = { ip, port, name -> viewModel.connectToTv(ip, port, name) },
+                                            onConnectWireless = viewModel::connectWirelessDebugging,
                                             onDisconnectTv = viewModel::disconnectTv,
                                             onRemoveSavedTv = viewModel::removeSavedTv,
                                             onToggleAutoConnect = viewModel::setAutoConnect,
                                             onToggleAutoMaintain = viewModel::setAutoMaintain,
+                                            onToggleLiveMirrorPause = viewModel::toggleLiveMirrorPause,
+                                            onRefreshLiveMirror = viewModel::refreshLiveMirrorNow,
+                                            onLiveMirrorTap = viewModel::injectAirMouseTap,
+                                            onSendRemoteKey = viewModel::sendRemoteKey,
                                             onRunMacro = viewModel::runMacro,
                                             onRefreshTelemetry = viewModel::refreshTelemetry,
                                             onOpenAiAutoPilot = { navController.navigate(ROUTE_AI_ASSISTANT) },
                                             onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) },
+                                            onOpenCleanTab = { navigateToTab(ROUTE_DEBLOAT) },
+                                            onOpenRemoteTab = { navigateToTab(ROUTE_REMOTE) },
+                                            onOpenToolsTab = { navigateToTab(ROUTE_TOOLS) },
                                             onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
+                                            onRunQuickOtaAudit = viewModel::runPostUpdateAudit,
                                             onLaunchTvPreview = ::launchTvMode,
                                             onClearLogs = viewModel::clearLogs
                                         )
@@ -389,6 +415,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onConfirmIncludeWifiTrap = viewModel::confirmOptimizeIncludingWifiTrap,
                                             onRunOtaAudit = viewModel::runPostUpdateAudit,
                                             onUndoRestore = viewModel::undoEverythingRestore,
+                                            onExportProfileJson = viewModel::exportDebloatProfileToUri,
+                                            onImportProfileJson = viewModel::importDebloatProfileFromUri,
                                             onDisableUsbDebugging = viewModel::disableAdbDebuggingForUsbPower,
                                             onDeepTrimCache = viewModel::deepTrimCache,
                                             onCleanOrphanApks = viewModel::cleanOrphanApks,
@@ -412,6 +440,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSendKey = viewModel::sendRemoteKey,
                                             onSendText = viewModel::sendTextToTv,
                                             onAirMouseTap = viewModel::injectAirMouseTap,
+                                            onToggleLiveMirrorPause = viewModel::toggleLiveMirrorPause,
+                                            onRefreshLiveMirror = viewModel::refreshLiveMirrorNow,
                                             onKillForegroundApp = viewModel::killForegroundApp,
                                             onCaptureScreenshot = viewModel::captureTvScreenshot,
                                             onDismissScreenshot = viewModel::dismissScreenshot,
@@ -421,16 +451,22 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                     composable(ROUTE_TOOLS) {
                                         ToolsScreen(
                                             uiState = uiState,
+                                            config = themeConfig,
                                             onPushFile = viewModel::pushFileToTv,
                                             onInstallRemoteApk = viewModel::installRemoteApk,
                                             onSetPrivateDns = viewModel::setPrivateDns,
+                                            onSetButtonRemap = viewModel::setButtonRemap,
                                             onCastUrl = viewModel::castUrlToTv,
                                             onRunShell = viewModel::runCustomAdbShell,
                                             onRefreshApps = viewModel::refreshTvApps,
                                             onLaunchApp = viewModel::launchTvApp,
                                             onForceStopApp = viewModel::forceStopTvApp,
                                             onGrantPermissions = viewModel::grantSpecialPermissions,
-                                            onToggleAppEnabled = viewModel::toggleTvAppEnabled
+                                            onToggleAppEnabled = viewModel::toggleTvAppEnabled,
+                                            onToggleBatchApp = viewModel::toggleBatchAppSelection,
+                                            onClearBatchSelection = viewModel::clearBatchSelection,
+                                            onBatchUninstallSelected = viewModel::batchUninstallSelectedApps,
+                                            onExtractApkToUri = viewModel::extractTvApkToUri
                                         )
                                     }
                                     composable(ROUTE_THEMES) {
@@ -442,6 +478,9 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onToggleCartoonUi = viewModel::setCartoonUiEnabled,
                                             onSelectLauncherStyle = viewModel::setTvLauncherStyle,
                                             onInstallWallpaper = viewModel::installWallpaperOnTv,
+                                            onGenerateAiWallpaper = viewModel::generateAiWallpaper,
+                                            onInstallAiWallpaper = viewModel::installGeneratedAiWallpaper,
+                                            onResetAiWallpaper = viewModel::resetAiWallpaperState,
                                             onDockCountChange = viewModel::setDockCount,
                                             onSelectBootTarget = viewModel::setBootTarget,
                                             onToggleOledShift = viewModel::setOledPixelShift,

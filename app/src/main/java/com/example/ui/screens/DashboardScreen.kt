@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,19 +28,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -59,18 +65,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.SavedTvEntity
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.ui.components.CartoonPopCard
+import com.example.ui.components.GuidedThreeStepStepper
+import com.example.ui.components.LiveTvMirrorCard
+import com.example.ui.components.SmartWifiGuardCard
+import com.example.ui.components.VisualTvOnboardingCard
+import com.example.ui.components.WirelessPairingDialog
 import com.example.ui.components.rememberFloatOffsetDp
-import com.example.ui.theme.LocalMyTvColors
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalMyTvColors
 import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
 
@@ -82,30 +98,100 @@ fun DashboardScreen(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onConnectTv: (ip: String, port: Int, name: String) -> Unit,
+    onConnectWireless: (ip: String, port: Int, pairingCode: String) -> Unit,
     onDisconnectTv: () -> Unit,
     onRemoveSavedTv: (ip: String) -> Unit,
     onToggleAutoConnect: (Boolean) -> Unit,
     onToggleAutoMaintain: (Boolean) -> Unit,
+    onToggleLiveMirrorPause: () -> Unit,
+    onRefreshLiveMirror: () -> Unit,
+    onLiveMirrorTap: (Float, Float) -> Unit,
+    onSendRemoteKey: (Int, String) -> Unit,
     onRunMacro: (String) -> Unit,
     onRefreshTelemetry: () -> Unit,
     onOpenAiAutoPilot: () -> Unit,
     onOpenSetupGuide: () -> Unit,
+    onOpenCleanTab: () -> Unit,
+    onOpenRemoteTab: () -> Unit,
+    onOpenToolsTab: () -> Unit,
     onOpenThemeStudio: () -> Unit,
+    onRunQuickOtaAudit: () -> Unit,
     onLaunchTvPreview: () -> Unit,
     onClearLogs: () -> Unit
 ) {
+    val context = LocalContext.current
     val extended = LocalMyTvColors.current
     var manualIp by rememberSaveable { mutableStateOf("") }
     var manualPort by rememberSaveable { mutableStateOf("5555") }
     var showTerminalLogs by rememberSaveable { mutableStateOf(false) }
+    var showWirelessDialog by rememberSaveable { mutableStateOf(false) }
     val floatY = rememberFloatOffsetDp(amplitudeDp = 3.5f, durationMs = 1700)
+
+    val isConnected = uiState.connectionStatus == ConnectionStatus.CONNECTED
+    val currentWizardStep = when {
+        !isConnected -> 1
+        uiState.lastDebloatSummary == null -> 2
+        else -> 3
+    }
+
+    if (showWirelessDialog) {
+        WirelessPairingDialog(
+            initialIp = manualIp.ifBlank { uiState.discoveredTvs.firstOrNull()?.ipAddress ?: "" },
+            onDismiss = { showWirelessDialog = false },
+            onConnectWireless = onConnectWireless
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Connection + TV Health Score Card
+        // 1. CleanYourTV-style 3-Step Guided Stepper (1 Connect -> 2 Analyse -> 3 Clean)
+        item {
+            GuidedThreeStepStepper(
+                currentStep = currentWizardStep,
+                onStepTap = { step ->
+                    when (step) {
+                        1 -> if (!isConnected) onStartScan()
+                        2, 3 -> onOpenCleanTab()
+                    }
+                }
+            )
+        }
+
+        // 2. Smart Wi-Fi Guard (if phone is off Wi-Fi)
+        if (!uiState.isWifiConnected && !isConnected) {
+            item {
+                SmartWifiGuardCard(
+                    onOpenWifiSettings = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    },
+                    onCheckAgain = onStartScan
+                )
+            }
+        }
+
+        // 3. LIVE AUTO-REFRESHING TV SCREEN VIEW (shown automatically when connected!)
+        if (isConnected) {
+            item {
+                LiveTvMirrorCard(
+                    tvName = uiState.connectedTvName.ifBlank { "Android TV" },
+                    frameBytes = uiState.liveMirrorFrameBytes,
+                    isPaused = uiState.liveMirrorPaused,
+                    updatedAt = uiState.liveMirrorUpdatedAt,
+                    errorMessage = uiState.liveMirrorError,
+                    onTogglePause = onToggleLiveMirrorPause,
+                    onRefreshNow = onRefreshLiveMirror,
+                    onTapScreen = onLiveMirrorTap,
+                    onSendKey = onSendRemoteKey
+                )
+            }
+        }
+
+        // 4. Hero Connection + Mascot + Health Score Card
         item {
             CartoonPopCard(borderColor = extended.glowStart) {
                 Box(
@@ -115,9 +201,9 @@ fun DashboardScreen(
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    extended.glowStart.copy(alpha = 0.24f),
-                                    extended.glowEnd.copy(alpha = 0.14f),
-                                    extended.tertiaryAccent.copy(alpha = 0.12f)
+                                    extended.glowStart.copy(alpha = 0.22f),
+                                    extended.glowEnd.copy(alpha = 0.12f),
+                                    extended.tertiaryAccent.copy(alpha = 0.10f)
                                 )
                             )
                         )
@@ -128,29 +214,21 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
+                        Image(
+                            painter = painterResource(id = R.drawable.img_mytv_mascot_1796761169040),
+                            contentDescription = "My TV Mascot",
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(58.dp)
                                 .offset(y = floatY.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(
-                                    Brush.linearGradient(listOf(extended.glowStart, extended.glowEnd))
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tv,
-                                contentDescription = "My TV Status",
-                                tint = Color(0xFF06080F),
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                                .clip(RoundedCornerShape(16.dp))
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             val statusTitle = when (uiState.connectionStatus) {
                                 ConnectionStatus.CONNECTED -> uiState.connectedTvName.ifBlank { "TV Connected" }
                                 ConnectionStatus.CONNECTING -> "Auto-Connecting..."
                                 ConnectionStatus.AWAITING_TV_APPROVAL -> "Tap Allow on TV!"
-                                ConnectionStatus.DISCONNECTED -> "Ready to Connect TV"
+                                ConnectionStatus.DISCONNECTED -> "Ready to Clean Your TV"
                             }
                             Text(
                                 text = statusTitle,
@@ -168,7 +246,7 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
+                        if (isConnected) {
                             Surface(
                                 shape = CircleShape,
                                 color = extended.success.copy(alpha = 0.18f),
@@ -208,7 +286,7 @@ fun DashboardScreen(
                             Text("Auto-Scan TV")
                         }
                     }
-                    if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
+                    if (isConnected) {
                         OutlinedButton(
                             onClick = onDisconnectTv,
                             modifier = Modifier.testTag("disconnect_tv_button")
@@ -219,19 +297,18 @@ fun DashboardScreen(
                         }
                     } else {
                         FilledTonalButton(
-                            onClick = onOpenSetupGuide,
-                            modifier = Modifier.testTag("open_setup_guide_button")
+                            onClick = { showWirelessDialog = true },
+                            modifier = Modifier.testTag("hero_wireless_pair_button")
                         ) {
-                            Icon(Icons.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("TV Setup")
+                            Text("6-Digit Pair")
                         }
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
 
-                // Same-Wi-Fi Auto-Connect & Auto-Maintain Switches
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -265,7 +342,81 @@ fun DashboardScreen(
             }
         }
 
-        // Gemini AI TV Auto-Pilot Banner Card
+        // 5. TidyTV-style 2x3 Quick Action Hub
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Quick Control Hub", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    QuickHubTile(
+                        title = "Tidy Up",
+                        subtitle = "${uiState.enabledRulePackages.size} items ready",
+                        icon = Icons.Filled.CleaningServices,
+                        accent = extended.glowStart,
+                        modifier = Modifier.weight(1f).testTag("hub_tidy_up"),
+                        onClick = onOpenCleanTab
+                    )
+                    QuickHubTile(
+                        title = "Live Remote",
+                        subtitle = "TV View + D-Pad",
+                        icon = Icons.Filled.SettingsRemote,
+                        accent = extended.glowEnd,
+                        modifier = Modifier.weight(1f).testTag("hub_live_remote"),
+                        onClick = onOpenRemoteTab
+                    )
+                    QuickHubTile(
+                        title = "Send Files",
+                        subtitle = "APK & Media",
+                        icon = Icons.Filled.FolderCopy,
+                        accent = extended.tertiaryAccent,
+                        modifier = Modifier.weight(1f).testTag("hub_send_files"),
+                        onClick = onOpenToolsTab
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    QuickHubTile(
+                        title = "Home Screen",
+                        subtitle = "54 Themes + AI",
+                        icon = Icons.Filled.Palette,
+                        accent = extended.glowStart,
+                        modifier = Modifier.weight(1f).testTag("hub_home_screen"),
+                        onClick = onOpenThemeStudio
+                    )
+                    QuickHubTile(
+                        title = "Check My TV",
+                        subtitle = "OTA Bloat Audit",
+                        icon = Icons.Filled.FactCheck,
+                        accent = extended.warning,
+                        modifier = Modifier.weight(1f).testTag("hub_check_tv"),
+                        onClick = {
+                            onRunQuickOtaAudit()
+                            onOpenCleanTab()
+                        }
+                    )
+                    QuickHubTile(
+                        title = "TV Mode",
+                        subtitle = "60fps Launcher",
+                        icon = Icons.Filled.PlayArrow,
+                        accent = extended.success,
+                        modifier = Modifier.weight(1f).testTag("hub_tv_mode"),
+                        onClick = onLaunchTvPreview
+                    )
+                }
+            }
+        }
+
+        // 6. Visual 3-Slide TV Onboarding Diagram (when disconnected)
+        if (!isConnected) {
+            item {
+                VisualTvOnboardingCard(
+                    brandName = uiState.selectedBrand.shortName,
+                    isScanning = uiState.isScanning,
+                    onOpenWirelessPairing = { showWirelessDialog = true },
+                    onOpenFullGuide = onOpenSetupGuide
+                )
+            }
+        }
+
+        // 7. Gemini AI TV Auto-Pilot Banner Card
         item {
             CartoonPopCard(
                 borderColor = extended.glowEnd,
@@ -303,8 +454,8 @@ fun DashboardScreen(
             }
         }
 
-        // Live Hardware Telemetry Card when Connected
-        if (uiState.connectionStatus == ConnectionStatus.CONNECTED) {
+        // 8. Live Hardware Telemetry Card when Connected
+        if (isConnected) {
             item {
                 val t = uiState.telemetry
                 CartoonPopCard {
@@ -340,7 +491,7 @@ fun DashboardScreen(
             }
         }
 
-        // One-Tap Macro Routines
+        // 9. One-Tap Macro Routines
         item {
             Text("One-Tap TV Macros", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(6.dp))
@@ -359,7 +510,7 @@ fun DashboardScreen(
             }
         }
 
-        // Discovered & Saved TVs (Multi-TV Quick Switcher)
+        // 10. Discovered TVs on Wi-Fi
         if (uiState.discoveredTvs.isNotEmpty()) {
             item {
                 CartoonPopCard {
@@ -389,13 +540,14 @@ fun DashboardScreen(
             }
         }
 
+        // 11. Multi-TV Quick Switcher
         if (savedTvs.isNotEmpty()) {
             item {
                 CartoonPopCard {
                     Text("Multi-TV Quick Switcher", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     savedTvs.forEach { saved ->
-                        val active = uiState.connectionStatus == ConnectionStatus.CONNECTED && uiState.connectedTvIp == saved.ipAddress
+                        val active = isConnected && uiState.connectedTvIp == saved.ipAddress
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -422,10 +574,10 @@ fun DashboardScreen(
             }
         }
 
-        // Manual IP Connection Card
+        // 12. Manual IP & Wireless Debugging Connect
         item {
             CartoonPopCard {
-                Text("Manual IP Connect", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("Manual IP / Wireless Port Connect", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -453,19 +605,19 @@ fun DashboardScreen(
                     ) {
                         Text("Connect TV")
                     }
-                    OutlinedButton(onClick = onLaunchTvPreview, modifier = Modifier.testTag("preview_tv_launcher_button")) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    OutlinedButton(
+                        onClick = { showWirelessDialog = true },
+                        modifier = Modifier.testTag("manual_wireless_pair_button")
+                    ) {
+                        Icon(Icons.Filled.Pin, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("TV Mode")
-                    }
-                    OutlinedButton(onClick = onOpenThemeStudio, modifier = Modifier.testTag("open_theme_studio_button")) {
-                        Icon(Icons.Filled.Palette, contentDescription = "Themes", modifier = Modifier.size(18.dp))
+                        Text("Pair Code")
                     }
                 }
             }
         }
 
-        // Live ADB Activity Console
+        // 13. Live ADB Activity Console
         item {
             CartoonPopCard {
                 Row(
@@ -513,6 +665,40 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickHubTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
