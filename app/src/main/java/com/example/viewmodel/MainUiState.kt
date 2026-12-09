@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import com.example.adb.AllCleanUiState
 import com.example.adb.DebloatExecutionSummary
 import com.example.adb.LauncherTakeoverResult
 import com.example.ai.AiWallpaperUiState
@@ -92,6 +93,7 @@ data class MainUiState(
     val isAiThinking: Boolean = false,
     val aiStatusText: String = "",
     val adbLogs: List<AdbLogEntry> = emptyList(),
+    val allCleanState: AllCleanUiState = AllCleanUiState(),
     val statusBanner: String? = null,
     val isStatusError: Boolean = false
 )

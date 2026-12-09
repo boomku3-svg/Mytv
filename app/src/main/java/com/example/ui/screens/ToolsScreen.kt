@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Dns
@@ -35,10 +38,13 @@ import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -90,6 +96,7 @@ private val REMAP_TARGET_OPTIONS: List<Pair<String?, String>> = listOf(
 fun ToolsScreen(
     uiState: MainUiState,
     config: ThemeAndLauncherConfig,
+    onStartAllClean: () -> Unit,
     onPushFile: (uri: Uri, isWallpaper: Boolean, autoInstallApk: Boolean, allowDowngrade: Boolean) -> Unit,
     onInstallRemoteApk: (remotePath: String, allowDowngrade: Boolean) -> Unit,
     onSetPrivateDns: (PrivateDnsPreset) -> Unit,
@@ -99,8 +106,11 @@ fun ToolsScreen(
     onRefreshApps: () -> Unit,
     onLaunchApp: (String) -> Unit,
     onForceStopApp: (String) -> Unit,
+    onClearAppCache: (String) -> Unit,
     onGrantPermissions: (String) -> Unit,
     onToggleAppEnabled: (InstalledTvApp) -> Unit,
+    onUninstallSingleApp: (String) -> Unit,
+    onRestoreAllDisabledApps: () -> Unit,
     onToggleBatchApp: (String) -> Unit,
     onClearBatchSelection: () -> Unit,
     onBatchUninstallSelected: () -> Unit,
@@ -111,7 +121,8 @@ fun ToolsScreen(
     var castUrlInput by rememberSaveable { mutableStateOf("") }
     var shellInput by rememberSaveable { mutableStateOf("") }
     var appQuery by rememberSaveable { mutableStateOf("") }
-    var showSystemApps by rememberSaveable { mutableStateOf(false) }
+    // 0 = Installed Only (User Enabled), 1 = Disabled / Off, 2 = All Apps
+    var appMonitorTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingExtractPkg by rememberSaveable { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -139,10 +150,18 @@ fun ToolsScreen(
         }
     }
 
-    val filteredApps = remember(uiState.installedTvApps, appQuery, showSystemApps) {
+    val installedUserCount = remember(uiState.installedTvApps) { uiState.installedTvApps.count { !it.isSystem && it.isEnabled } }
+    val disabledCount = remember(uiState.installedTvApps) { uiState.installedTvApps.count { !it.isEnabled } }
+    val enabledTotalCount = remember(uiState.installedTvApps) { uiState.installedTvApps.count { it.isEnabled } }
+
+    val filteredApps = remember(uiState.installedTvApps, appQuery, appMonitorTab) {
         uiState.installedTvApps.filter { app ->
-            (showSystemApps || !app.isSystem) &&
-                (appQuery.isBlank() || app.label.contains(appQuery, true) || app.packageName.contains(appQuery, true))
+            val tabMatch = when (appMonitorTab) {
+                0 -> !app.isSystem && app.isEnabled
+                1 -> !app.isEnabled
+                else -> true
+            }
+            tabMatch && (appQuery.isBlank() || app.label.contains(appQuery, true) || app.packageName.contains(appQuery, true))
         }
     }
 
@@ -151,6 +170,67 @@ fun ToolsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. ONE-TAP ALL CLEAN (CleanYourTV Engine — gathin23/cleanyourtv + Auto-Fix + Live Logs + 150s Watchdog)
+        item {
+            CartoonPopCard(borderColor = extended.glowStart) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(26.dp))
+                        Column {
+                            Text("All Clean (CleanYourTV Engine)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                "Syncs gathin23/cleanyourtv rules • Auto-fixes ADB errors • Live 0–100% logs • Apple TV Home + 150s undo safety",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Auto Error-Fix", "Live Progress Logs", "AdGuard DNS", "Apple TV Home", "150s Safe Undo").forEach { badge ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = extended.glowStart.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, extended.glowStart.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extended.glowStart,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onStartAllClean,
+                    enabled = !uiState.allCleanState.isRunning,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = extended.glowStart,
+                        contentColor = Color(0xFF0B0E14)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("tools_all_clean_button")
+                ) {
+                    Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (uiState.allCleanState.isRunning) "All Clean Running (${uiState.allCleanState.progressPercent}%)..." else "All Clean My TV (CleanYourTV)",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
         // 1. TidyTV-Style Send Files Category Hub + Split-APK Sideloader
         item {
             CartoonPopCard(borderColor = extended.glowStart) {
@@ -369,101 +449,213 @@ fun ToolsScreen(
             }
         }
 
-        // 6. TV App Manager with Batch Uninstall + TV APK Backup Pull
+        // 6. Live TV App Monitor (Installed Only / Disabled / All Apps) with Full Control
         item {
-            CartoonPopCard(borderColor = if (uiState.selectedBatchApps.isNotEmpty()) extended.danger else extended.cardBorder) {
+            CartoonPopCard(borderColor = if (uiState.selectedBatchApps.isNotEmpty()) extended.danger else extended.glowEnd) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Apps, contentDescription = null, tint = extended.glowEnd)
-                        Text("TV App Manager (${filteredApps.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Apps, contentDescription = null, tint = extended.glowEnd)
+                            Text("Live TV App Monitor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text(
+                            "$enabledTotalCount enabled • $disabledCount disabled • $installedUserCount user installed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extended.glowStart,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     IconButton(onClick = onRefreshApps, modifier = Modifier.testTag("refresh_apps_button")) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Refresh TV apps")
                     }
                 }
-                Text(
-                    "Tick apps for Batch Uninstall or tap the download arrow to back up any TV app's .apk to your phone.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(Modifier.height(8.dp))
+                // 3-Tab Live App Monitor Switcher
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = appMonitorTab == 0,
+                        onClick = { appMonitorTab = 0 },
+                        label = { Text("Installed ($installedUserCount)", maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.weight(1f).testTag("app_monitor_tab_installed")
+                    )
+                    FilterChip(
+                        selected = appMonitorTab == 1,
+                        onClick = { appMonitorTab = 1 },
+                        label = { Text("Disabled ($disabledCount)", maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.weight(1f).testTag("app_monitor_tab_disabled")
+                    )
+                    FilterChip(
+                        selected = appMonitorTab == 2,
+                        onClick = { appMonitorTab = 2 },
+                        label = { Text("All (${uiState.installedTvApps.size})", maxLines = 1, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.weight(1f).testTag("app_monitor_tab_all")
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = appQuery,
                     onValueChange = { appQuery = it },
-                    placeholder = { Text("Search installed TV apps...") },
+                    placeholder = { Text("Search TV apps or package name...") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("app_monitor_search_input")
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = showSystemApps, onCheckedChange = { showSystemApps = it })
-                        Text("Show system packages", style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (uiState.selectedBatchApps.isNotEmpty()) {
-                        TextButton(onClick = onClearBatchSelection) { Text("Clear (${uiState.selectedBatchApps.size})") }
+                if (appMonitorTab == 1 && disabledCount > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = onRestoreAllDisabledApps,
+                        enabled = !uiState.isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = extended.success, contentColor = Color.Black),
+                        modifier = Modifier.fillMaxWidth().testTag("restore_all_disabled_apps_btn")
+                    ) {
+                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Restore Everything ($disabledCount Disabled Apps)", fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 if (uiState.selectedBatchApps.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Button(
-                        onClick = onBatchUninstallSelected,
-                        enabled = !uiState.isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = extended.danger, contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().testTag("batch_uninstall_button")
-                    ) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Batch Uninstall (${uiState.selectedBatchApps.size} Selected)", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = onBatchUninstallSelected,
+                            enabled = !uiState.isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = extended.danger, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).testTag("batch_uninstall_button")
+                        ) {
+                            Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Uninstall (${uiState.selectedBatchApps.size})", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = onClearBatchSelection) { Text("Clear") }
                     }
+                }
+                if (filteredApps.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (uiState.installedTvApps.isEmpty()) "Connect to your TV and tap Refresh to monitor installed & disabled apps live."
+                        else if (appMonitorTab == 1) "No disabled apps on this TV right now."
+                        else "No apps match \"$appQuery\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
 
-        items(filteredApps.take(50), key = { it.packageName }) { app ->
+        items(filteredApps.take(80), key = { it.packageName }) { app ->
             val checked = app.packageName in uiState.selectedBatchApps
             val isExtracting = uiState.extractingApkPkg == app.packageName
-            CartoonPopCard(contentPadding = 10.dp) {
+            CartoonPopCard(
+                contentPadding = 10.dp,
+                borderColor = if (!app.isEnabled) extended.warning.copy(alpha = 0.65f) else extended.cardBorder
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = { onToggleBatchApp(app.packageName) },
-                        modifier = Modifier.testTag("batch_check_${app.packageName}")
-                    )
+                    if (!app.isSystem && app.isEnabled) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { onToggleBatchApp(app.packageName) },
+                            modifier = Modifier.testTag("batch_check_${app.packageName}")
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(app.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(app.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (app.isEnabled) extended.success.copy(alpha = 0.16f) else extended.warning.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = if (!app.isEnabled) "OFF" else if (app.isSystem) "SYS" else "APP",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (app.isEnabled) extended.success else extended.warning,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                         Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { onLaunchApp(app.packageName) }) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Launch ${app.label}", tint = extended.success)
-                    }
-                    IconButton(
-                        onClick = {
-                            pendingExtractPkg = app.packageName
-                            val safeName = app.label.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { app.packageName }
-                            apkBackupSaver.launch("${safeName}.apk")
-                        },
-                        enabled = uiState.extractingApkPkg == null,
-                        modifier = Modifier.testTag("backup_apk_${app.packageName}")
-                    ) {
-                        if (isExtracting) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Filled.Download, contentDescription = "Backup ${app.label} APK to phone", tint = extended.glowStart)
+                    if (!app.isEnabled) {
+                        Button(
+                            onClick = { onToggleAppEnabled(app) },
+                            colors = ButtonDefaults.buttonColors(containerColor = extended.success, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("turn_on_${app.packageName}")
+                        ) {
+                            Text("Turn On", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                        }
+                    } else {
+                        IconButton(onClick = { onLaunchApp(app.packageName) }) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Launch ${app.label}", tint = extended.success)
+                        }
+                        IconButton(onClick = { onForceStopApp(app.packageName) }) {
+                            Icon(Icons.Filled.StopCircle, contentDescription = "Force stop ${app.label}", tint = extended.warning)
                         }
                     }
-                    IconButton(onClick = { onGrantPermissions(app.packageName) }) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = "Grant Special Permissions", tint = extended.glowEnd)
-                    }
-                    IconButton(onClick = { onForceStopApp(app.packageName) }) {
-                        Icon(Icons.Filled.StopCircle, contentDescription = "Force stop", tint = extended.warning)
+                }
+                if (app.isEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = { onClearAppCache(app.packageName) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Cache", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = { onToggleAppEnabled(app) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp).testTag("turn_off_${app.packageName}")
+                        ) {
+                            Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Turn Off", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pendingExtractPkg = app.packageName
+                                val safeName = app.label.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { app.packageName }
+                                apkBackupSaver.launch("${safeName}.apk")
+                            },
+                            enabled = uiState.extractingApkPkg == null,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp).testTag("backup_apk_${app.packageName}")
+                        ) {
+                            if (isExtracting) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(13.dp))
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text("APK", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = { onGrantPermissions(app.packageName) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Perms", style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (!app.isSystem) {
+                            OutlinedButton(
+                                onClick = { onUninstallSingleApp(app.packageName) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.6f)),
+                                modifier = Modifier.height(32.dp).testTag("uninstall_${app.packageName}")
+                            ) {
+                                Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = extended.danger, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Remove", style = MaterialTheme.typography.labelSmall, color = extended.danger)
+                            }
+                        }
                     }
                 }
             }

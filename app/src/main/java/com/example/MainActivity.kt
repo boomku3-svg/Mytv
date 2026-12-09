@@ -83,6 +83,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.data.model.SurfaceMode
 import com.example.tv.TvLauncherActivity
+import com.example.ui.components.AllCleanProgressDialog
 import com.example.ui.components.FloatingPillBottomNav
 import com.example.ui.components.PillNavTab
 import com.example.ui.components.QuickSettingsBottomSheet
@@ -230,6 +231,15 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
             onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) }
         )
     }
+
+    AllCleanProgressDialog(
+        state = uiState.allCleanState,
+        liveMirrorBytes = uiState.liveMirrorFrameBytes,
+        onConfirmLauncherVisible = viewModel::confirmAllCleanLauncherVisible,
+        onStopAndUndo = viewModel::stopAndUndoAllClean,
+        onRefreshPreview = viewModel::refreshLiveMirrorNow,
+        onDismiss = viewModel::dismissAllCleanDialog
+    )
 
     val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE || currentRoute == ROUTE_AI_ASSISTANT
 
@@ -407,6 +417,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onOpenToolsTab = { navigateToTab(ROUTE_TOOLS) },
                                             onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
                                             onRunQuickOtaAudit = viewModel::runPostUpdateAudit,
+                                            onStartAllClean = viewModel::startAllCleanCleanYourTv,
                                             onLaunchTvPreview = ::launchTvMode,
                                             onLaunchTvApp = viewModel::launchTvApp,
                                             onClearLogs = viewModel::clearLogs
@@ -452,6 +463,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSelectSurfaceMode = viewModel::setSurfaceMode,
                                             onToggleCartoonUi = viewModel::setCartoonUiEnabled,
                                             onApplyLauncherLook = viewModel::applyLauncherLook,
+                                            onPushCustomPhotoWallpaper = viewModel::pushCustomPhotoWallpaper,
                                             onInstallWallpaper = viewModel::installWallpaperOnTv,
                                             onGenerateAiWallpaper = viewModel::generateAiWallpaper,
                                             onInstallAiWallpaper = viewModel::installGeneratedAiWallpaper,
@@ -495,6 +507,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                         ToolsScreen(
                                             uiState = uiState,
                                             config = themeConfig,
+                                            onStartAllClean = viewModel::startAllCleanCleanYourTv,
                                             onPushFile = viewModel::pushFileToTv,
                                             onInstallRemoteApk = viewModel::installRemoteApk,
                                             onSetPrivateDns = viewModel::setPrivateDns,
@@ -504,8 +517,11 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onRefreshApps = viewModel::refreshTvApps,
                                             onLaunchApp = viewModel::launchTvApp,
                                             onForceStopApp = viewModel::forceStopTvApp,
+                                            onClearAppCache = viewModel::clearAppCache,
                                             onGrantPermissions = viewModel::grantSpecialPermissions,
                                             onToggleAppEnabled = viewModel::toggleTvAppEnabled,
+                                            onUninstallSingleApp = viewModel::uninstallSingleTvApp,
+                                            onRestoreAllDisabledApps = viewModel::restoreAllDisabledApps,
                                             onToggleBatchApp = viewModel::toggleBatchAppSelection,
                                             onClearBatchSelection = viewModel::clearBatchSelection,
                                             onBatchUninstallSelected = viewModel::batchUninstallSelectedApps,

@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -97,6 +100,7 @@ fun ThemeAndLauncherScreen(
     onSelectSurfaceMode: (SurfaceMode) -> Unit,
     onToggleCartoonUi: (Boolean) -> Unit,
     onApplyLauncherLook: (TvLauncherLook) -> Unit,
+    onPushCustomPhotoWallpaper: (uri: Uri, sharper4k: Boolean) -> Unit,
     onInstallWallpaper: (WallpaperItem) -> Unit,
     onGenerateAiWallpaper: (String) -> Unit,
     onInstallAiWallpaper: () -> Unit,
@@ -123,6 +127,11 @@ fun ThemeAndLauncherScreen(
     var selectedThemeCat by rememberSaveable { mutableStateOf("All") }
     var selectedWpCat by rememberSaveable { mutableStateOf("All") }
     var aiPrompt by rememberSaveable { mutableStateOf("") }
+    var sharper4kPhoto by rememberSaveable { mutableStateOf(true) }
+
+    val customPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onPushCustomPhotoWallpaper(uri, sharper4kPhoto)
+    }
 
     val filteredLooks = remember(selectedLookCat) {
         if (selectedLookCat == "All") LauncherLookCatalog.ALL_LOOKS
@@ -193,6 +202,55 @@ fun ThemeAndLauncherScreen(
                                         label = { Text(cat) }
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Your Photo Background + Sharper 4K Photo Toggle (ClearTV / TidyTV Style)
+                    item {
+                        CartoonPopCard(borderColor = extended.glowEnd.copy(alpha = 0.7f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Your Photo Background", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                    Text(
+                                        "Pick any gallery photo to set live as your TV Home wallpaper",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        customPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier.testTag("looks_pick_custom_photo_btn")
+                                ) {
+                                    Icon(Icons.Filled.Wallpaper, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Pick Photo")
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (sharper4kPhoto) "Sharper 4K Photo (3840×2160)" else "Fast HD Photo (1920×1080)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = extended.glowStart,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Switch(
+                                    checked = sharper4kPhoto,
+                                    onCheckedChange = { sharper4kPhoto = it },
+                                    modifier = Modifier.testTag("looks_sharper_4k_toggle")
+                                )
                             }
                         }
                     }

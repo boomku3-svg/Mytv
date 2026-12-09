@@ -57,6 +57,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.unit.sp
+import java.util.Calendar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -121,6 +125,7 @@ class TvLauncherActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         preferencesRepository = PreferencesRepository(applicationContext)
+        applyIntentLookExtra(intent)
 
         setContent {
             val config by preferencesRepository.configFlow
@@ -144,10 +149,27 @@ class TvLauncherActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyIntentLookExtra(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         kotlinx.coroutines.MainScope().launch {
             preferencesRepository.syncFromExternalTvConfigIfPresent()
+        }
+    }
+
+    private fun applyIntentLookExtra(intent: Intent?) {
+        val requestedLookId = intent?.getStringExtra("look_id")
+        kotlinx.coroutines.MainScope().launch {
+            preferencesRepository.syncFromExternalTvConfigIfPresent()
+            if (!requestedLookId.isNullOrBlank()) {
+                val look = LauncherLookCatalog.byId(requestedLookId)
+                preferencesRepository.setLauncherLook(look.id, look.fallbackStyle, look.wallpaperId)
+            }
         }
     }
 }
@@ -171,19 +193,58 @@ private fun TvLauncherRoot(
     var selectedSidebarCategory by rememberSaveable { mutableStateOf("All") }
     var quickFindQuery by rememberSaveable { mutableStateOf("") }
     var clockText by remember { mutableStateOf("") }
+    var dateText by remember { mutableStateOf("") }
+    var greetingText by remember { mutableStateOf("GOOD EVENING") }
     var freeRamLabel by remember { mutableStateOf("") }
     var pixelShiftTick by remember { mutableIntStateOf(0) }
     var albumIndex by remember { mutableIntStateOf(0) }
+    var wallpaperReloadTick by remember { mutableLongStateOf(0L) }
+
+    // Live 2-second watcher so phone-pushed config.json and wallpaper.jpg reflect immediately on TV
+    LaunchedEffect(Unit) {
+        var lastConfigMtime = 0L
+        var lastWpMtime = 0L
+        while (true) {
+            withContext(Dispatchers.IO) {
+                val cfgFile = preferencesRepository.resolveNewestExternalConfigFile()
+                val cfgMtime = cfgFile?.lastModified() ?: 0L
+                if (cfgMtime > 0L && cfgMtime != lastConfigMtime) {
+                    lastConfigMtime = cfgMtime
+                    preferencesRepository.syncFromExternalTvConfigIfPresent()
+                }
+                val wpCandidates = listOfNotNull(
+                    context.getExternalFilesDir(null)?.let { File(it, "wallpaper.jpg") },
+                    File("/sdcard/Download/MyTV/wallpaper.jpg")
+                ).filter { it.exists() && it.canRead() }
+                val newestWpMtime = wpCandidates.maxOfOrNull { it.lastModified() } ?: 0L
+                if (newestWpMtime > 0L && newestWpMtime != lastWpMtime) {
+                    lastWpMtime = newestWpMtime
+                    wallpaperReloadTick = newestWpMtime
+                }
+            }
+            delay(2000L)
+        }
+    }
 
     LaunchedEffect(Unit) {
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("EEEE dd MMMM", Locale.getDefault())
         while (true) {
-            clockText = fmt.format(Date())
+            val now = Date()
+            clockText = timeFmt.format(now)
+            dateText = dateFmt.format(now).uppercase(Locale.getDefault())
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            greetingText = when (hour) {
+                in 5..11 -> "GOOD MORNING"
+                in 12..16 -> "GOOD AFTERNOON"
+                in 17..21 -> "GOOD EVENING"
+                else -> "GOOD NIGHT"
+            }
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             if (am != null) {
                 val mi = ActivityManager.MemoryInfo()
                 am.getMemoryInfo(mi)
-                freeRamLabel = "${mi.availMem / (1024 * 1024)} MB free"
+                freeRamLabel = "${mi.availMem / (1024 * 1024)} MB"
             }
             delay(15_000L)
         }
@@ -210,18 +271,27 @@ private fun TvLauncherRoot(
         config.wallpaperId,
         config.customWallpaperPath,
         activeLook.layoutKind,
-        albumIndex
+        albumIndex,
+        wallpaperReloadTick
     ) {
         value = withContext(Dispatchers.IO) {
-            val targetFile = if (activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME && config.photoAlbumCount > 0) {
-                File("/sdcard/Download/MyTV/album_$albumIndex.jpg")
+            val appFilesDir = context.getExternalFilesDir(null)
+            val candidates = if (activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME && config.photoAlbumCount > 0) {
+                listOfNotNull(
+                    appFilesDir?.let { File(it, "album_$albumIndex.jpg") },
+                    File("/sdcard/Download/MyTV/album_$albumIndex.jpg")
+                )
             } else {
-                File("/sdcard/Download/MyTV/wallpaper.jpg")
+                listOfNotNull(
+                    config.customWallpaperPath.takeIf { it.isNotBlank() }?.let { File(it) },
+                    appFilesDir?.let { File(it, "wallpaper.jpg") },
+                    File("/sdcard/Download/MyTV/wallpaper.jpg")
+                )
             }
-            if ((config.wallpaperId == "custom_photo" || activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME) &&
-                targetFile.exists() && targetFile.canRead()
-            ) {
-                runCatching { BitmapFactory.decodeFile(targetFile.absolutePath)?.asImageBitmap() }.getOrNull()
+            val newestFile = candidates.filter { it.exists() && it.canRead() && it.length() > 100L }
+                .maxByOrNull { it.lastModified() }
+            if (newestFile != null && (config.wallpaperId == "custom_photo" || activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME || wallpaperReloadTick > 0L)) {
+                runCatching { BitmapFactory.decodeFile(newestFile.absolutePath)?.asImageBitmap() }.getOrNull()
             } else null
         }
     }
@@ -395,76 +465,134 @@ private fun TvLauncherRoot(
                 .padding(horizontal = 22.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // TV Top Bar + Live Info Widgets + 29-Look Cycler
+            // Authentic Apple TV / Cinema Ambient Top Header + Frosted Glass Utility Pills
+            val isAppleAmbientHero = activeLook.id.contains("apple", ignoreCase = true) ||
+                activeLook.layoutKind == LauncherLayoutKind.HERO_DOCK ||
+                activeLook.layoutKind == LauncherLayoutKind.APP_STRIP ||
+                activeLook.layoutKind == LauncherLayoutKind.PHOTO_FRAME
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IconButton(onClick = onExitPreview, modifier = Modifier.testTag("tv_launcher_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Controller", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Controller", tint = Color.White.copy(alpha = 0.85f))
                     }
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("My TV", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
-                            if (config.kidsModeEnabled) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = extended.warning) {
-                                    Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Filled.ChildCare, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(3.dp))
-                                        Text("KIDS", style = MaterialTheme.typography.labelSmall, color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                        if (isAppleAmbientHero && config.showClockOnTv) {
+                            Text(
+                                text = greetingText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = activeLook.accent,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.6.sp
+                            )
+                            Text(
+                                text = clockText,
+                                style = MaterialTheme.typography.displaySmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Light
+                            )
+                            Text(
+                                text = dateText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                letterSpacing = 1.1.sp
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("My TV", style = MaterialTheme.typography.headlineSmall, color = Color.White, fontWeight = FontWeight.ExtraBold)
+                                if (config.kidsModeEnabled) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = extended.warning) {
+                                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.ChildCare, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(3.dp))
+                                            Text("KIDS", style = MaterialTheme.typography.labelSmall, color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                                        }
                                     }
                                 }
                             }
+                            Text("${activeLook.name} Look • ${visibleApps.size} apps", style = MaterialTheme.typography.labelMedium, color = activeLook.accent)
                         }
-                        Text("${activeLook.name} Look • ${visibleApps.size} apps", style = MaterialTheme.typography.labelMedium, color = activeLook.accent)
                     }
                 }
 
+                // Top-Right Frosted Glass Pill Cluster (Apple TV / ClearTV Style)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (config.showWeatherOnTv || activeLook.showWeatherCard) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = activeLook.cardColor) {
-                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Filled.WbSunny, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(14.dp))
-                                Text("Clear", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+                    if (config.kidsModeEnabled && isAppleAmbientHero) {
+                        Surface(shape = RoundedCornerShape(20.dp), color = extended.warning) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.ChildCare, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("KIDS", style = MaterialTheme.typography.labelSmall, color = Color.Black, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
                     if (config.showRamOnTv && freeRamLabel.isNotBlank()) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = activeLook.cardColor) {
-                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon(Icons.Filled.Memory, contentDescription = null, tint = extended.success, modifier = Modifier.size(14.dp))
                                 Text(freeRamLabel, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    // Cycle through all 29 Launcher Looks directly on TV!
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                val all = LauncherLookCatalog.ALL_LOOKS
-                                val idx = all.indexOfFirst { it.id == config.launcherLookId }.coerceAtLeast(0)
-                                val next = all[(idx + 1) % all.size]
-                                preferencesRepository.setLauncherLook(next.id, next.fallbackStyle, next.wallpaperId)
-                            }
-                        },
-                        modifier = Modifier.testTag("tv_cycle_theme_button")
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
                     ) {
-                        Icon(Icons.Filled.Palette, contentDescription = "Next Launcher Look", tint = activeLook.accent)
-                    }
-                    IconButton(onClick = {
-                        val openSettings = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-                        if (config.kidsModeEnabled) {
-                            pinEntered = ""
-                            pinChallengeTarget = { openSettings() }
-                        } else {
-                            openSettings()
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Filled.Wifi, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(14.dp))
+                            Text(activeLook.name, style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
-                    }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "TV Settings", tint = Color.White)
                     }
-                    if (config.showClockOnTv) {
+                    // Cycle through all 29 Launcher Looks directly on TV!
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                    ) {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val all = LauncherLookCatalog.ALL_LOOKS
+                                    val idx = all.indexOfFirst { it.id == config.launcherLookId }.coerceAtLeast(0)
+                                    val next = all[(idx + 1) % all.size]
+                                    preferencesRepository.setLauncherLook(next.id, next.fallbackStyle, next.wallpaperId)
+                                }
+                            },
+                            modifier = Modifier.size(36.dp).testTag("tv_cycle_theme_button")
+                        ) {
+                            Icon(Icons.Filled.Palette, contentDescription = "Next Launcher Look", tint = activeLook.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val openSettings = { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+                                if (config.kidsModeEnabled) {
+                                    pinEntered = ""
+                                    pinChallengeTarget = { openSettings() }
+                                } else {
+                                    openSettings()
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "TV Settings", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (!isAppleAmbientHero && config.showClockOnTv) {
                         Text(clockText, style = MaterialTheme.typography.headlineMedium, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -491,6 +619,26 @@ private fun TvLauncherRoot(
             // 12 Distinct Multi-Look Layout Engines powering all 29 Launcher Looks!
             when (activeLook.layoutKind) {
                 LauncherLayoutKind.HERO_DOCK, LauncherLayoutKind.BIG_SHELF -> {
+                    val focusedApp = visibleApps.firstOrNull { it.packageName == lastFocusedPkg } ?: pinnedApps.firstOrNull()
+                    if (focusedApp != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = focusedApp.label,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "• Press OK to launch",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
                     FloatingTvDock(pinnedApps, activeLook, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
                     TvAppGrid(remainingApps, activeLook, 132.dp, lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it }, Modifier.weight(1f))
                 }

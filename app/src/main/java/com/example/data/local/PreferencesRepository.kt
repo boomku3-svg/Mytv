@@ -261,9 +261,16 @@ class PreferencesRepository(private val context: Context) {
         }.toString(2)
     }
 
+    fun resolveNewestExternalConfigFile(): File? {
+        val candidates = listOfNotNull(
+            context.getExternalFilesDir(null)?.let { File(it, "config.json") },
+            File("/sdcard/Download/MyTV/config.json")
+        ).filter { it.exists() && it.canRead() && it.length() > 2L }
+        return candidates.maxByOrNull { it.lastModified() }
+    }
+
     suspend fun syncFromExternalTvConfigIfPresent(): Boolean {
-        val externalConfigFile = File("/sdcard/Download/MyTV/config.json")
-        if (!externalConfigFile.exists() || !externalConfigFile.canRead()) return false
+        val externalConfigFile = resolveNewestExternalConfigFile() ?: return false
         return runCatching {
             val json = JSONObject(externalConfigFile.readText())
             context.myTvDataStore.edit { prefs ->

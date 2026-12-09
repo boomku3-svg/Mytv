@@ -24,20 +24,50 @@ import java.net.NetworkInterface
 import java.net.Socket
 
 /**
- * Discovers Android TV / Google TV devices on local Wi-Fi using:
+ * Discovers Android TV / Google TV devices on local Wi-Fi, Ethernet, OR Phone Hotspot using:
  * 1) Android NsdManager (mDNS) for _adb._tcp., _adb-tls-connect._tcp., and _adb-tls-pairing._tcp.
- * 2) Fast parallel subnet scan across port 5555 (200ms timeout) as fallback.
+ * 2) Fast parallel subnet scan across all active LAN/Hotspot /24 interfaces on port 5555.
  */
 class TvNetworkDiscovery(private val context: Context) {
 
+    /**
+     * Returns true when the phone has a usable local network for reaching a TV:
+     * Wi-Fi, Ethernet, OR an active Phone Hotspot (ap0 / wlan / swlan / softap / rndis)
+     * even when cellular mobile data is the primary active internet transport.
+     */
     fun isWifiConnected(): Boolean {
-        return runCatching {
+        val cmWifiOrEth = runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        }.getOrDefault(getLocalIpv4Address() != null)
+            val active = cm.activeNetwork
+            val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+            if (activeCaps != null &&
+                (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            ) {
+                true
+            } else {
+                cm.allNetworks.any { net ->
+                    val c = cm.getNetworkCapabilities(net)
+                    c != null && (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                }
+            }
+        }.getOrDefault(false)
+        if (cmWifiOrEth) return true
+        return getAllLocalLanIpv4Addresses().isNotEmpty()
+    }
+
+    fun getConnectionLabel(): String {
+        val lanIps = getAllLocalLanIpv4Addresses()
+        val ip = lanIps.firstOrNull() ?: return "No Wi-Fi / Hotspot"
+        val isHotspotOnly = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            activeCaps != null &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        }.getOrDefault(false)
+        return if (isHotspotOnly) "$ip (Hotspot)" else ip
     }
 
     fun discoverViaMdns(): Flow<DiscoveredTv> = callbackFlow {
@@ -112,47 +142,71 @@ class TvNetworkDiscovery(private val context: Context) {
         port: Int = 5555,
         onFound: (DiscoveredTv) -> Unit
     ): String? = withContext(Dispatchers.IO) {
-        val localIp = getLocalIpv4Address() ?: return@withContext null
-        val prefix = localIp.substringBeforeLast(".")
+        val localIps = getAllLocalLanIpv4Addresses()
+        if (localIps.isEmpty()) return@withContext null
+
+        val scannedPrefixes = mutableListOf<String>()
         val semaphore = Semaphore(48)
 
-        coroutineScope {
-            (1..254).map { hostOctet ->
-                async {
-                    val candidateIp = "$prefix.$hostOctet"
-                    if (candidateIp == localIp) return@async
-                    semaphore.withPermit {
-                        if (isPortOpen(candidateIp, port, 200)) {
-                            onFound(
-                                DiscoveredTv(
-                                    ipAddress = candidateIp,
-                                    port = port,
-                                    name = "Android TV ($candidateIp)",
-                                    discoverySource = "Wi-Fi Subnet Scan",
-                                    isTls = false
+        for (localIp in localIps.take(2)) {
+            val prefix = localIp.substringBeforeLast(".")
+            if (prefix in scannedPrefixes) continue
+            scannedPrefixes.add(prefix)
+
+            coroutineScope {
+                (1..254).map { hostOctet ->
+                    async {
+                        val candidateIp = "$prefix.$hostOctet"
+                        if (candidateIp == localIp) return@async
+                        semaphore.withPermit {
+                            if (isPortOpen(candidateIp, port, 200)) {
+                                onFound(
+                                    DiscoveredTv(
+                                        ipAddress = candidateIp,
+                                        port = port,
+                                        name = "Android TV ($candidateIp)",
+                                        discoverySource = "Wi-Fi / Hotspot Scan",
+                                        isTls = false
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
-        "$prefix.0/24"
+        scannedPrefixes.joinToString(", ") { "$it.0/24" }
     }
 
-    fun getLocalIpv4Address(): String? {
+    fun getLocalIpv4Address(): String? = getAllLocalLanIpv4Addresses().firstOrNull()
+
+    fun getAllLocalLanIpv4Addresses(): List<String> {
         return runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            val prioritized = mutableListOf<Pair<Int, String>>()
             for (ni in interfaces) {
                 if (!ni.isUp || ni.isLoopback) continue
+                val name = ni.name.lowercase()
+                // Skip cellular carrier & VPN tunnel interfaces so we only scan LAN/Wi-Fi/Hotspot
+                if (name.startsWith("rmnet") || name.startsWith("ccmni") ||
+                    name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("v4-rmnet")
+                ) continue
+
+                val priority = when {
+                    name.startsWith("wlan") -> 1
+                    name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap") -> 2
+                    name.startsWith("eth") -> 3
+                    name.startsWith("rndis") || name.startsWith("usb") -> 4
+                    else -> 5
+                }
                 for (addr in ni.inetAddresses.toList()) {
                     if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                        return addr.hostAddress
+                        addr.hostAddress?.let { prioritized.add(priority to it) }
                     }
                 }
             }
-            null
-        }.getOrNull()
+            prioritized.sortedBy { it.first }.map { it.second }.distinct()
+        }.getOrDefault(emptyList())
     }
 
     private fun isPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {

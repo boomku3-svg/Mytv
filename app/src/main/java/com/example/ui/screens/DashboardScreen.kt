@@ -118,6 +118,7 @@ fun DashboardScreen(
     onOpenToolsTab: () -> Unit,
     onOpenThemeStudio: () -> Unit,
     onRunQuickOtaAudit: () -> Unit,
+    onStartAllClean: () -> Unit,
     onLaunchTvPreview: () -> Unit,
     onLaunchTvApp: (String) -> Unit,
     onClearLogs: () -> Unit
@@ -200,6 +201,39 @@ fun DashboardScreen(
                     appRenames = config.appRenames,
                     onLaunchApp = onLaunchTvApp
                 )
+            }
+            item {
+                val enabledCount = uiState.installedTvApps.count { it.isEnabled }
+                val disabledCount = uiState.installedTvApps.count { !it.isEnabled }
+                CartoonPopCard(borderColor = extended.glowStart.copy(alpha = 0.75f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onOpenToolsTab() }
+                        ) {
+                            Text("Live App Monitor", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                "$enabledCount enabled • $disabledCount disabled • Tap to manage",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extended.glowStart
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onStartAllClean,
+                            modifier = Modifier.testTag("home_all_clean_button")
+                        ) {
+                            Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("All Clean", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
             }
         }
 

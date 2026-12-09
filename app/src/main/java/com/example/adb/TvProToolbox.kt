@@ -252,28 +252,80 @@ class TvProToolbox(
         onProgress: (Float) -> Unit,
         onLog: (String, String, Boolean) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR} ${SafeDebloatEngine.TV_APP_FILES_DIR}")
         onProgress(0.15f)
         val jpegBytes = WallpaperCatalog.renderToJpegBytes(context, wallpaper)
         onProgress(0.40f)
-        val remoteWallpaper = "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg"
-        val pushRes = adbClient.pushBytes(jpegBytes, remoteWallpaper) { pct ->
+        val remoteWallpaper = "${SafeDebloatEngine.TV_APP_FILES_DIR}/wallpaper.jpg"
+        val pushApp = adbClient.pushBytes(jpegBytes, remoteWallpaper) { pct ->
             onProgress(0.40f + pct * 0.45f)
         }
+        val pushLegacy = adbClient.pushBytes(jpegBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg")
+        val pushOk = pushApp.isSuccess || pushLegacy.isSuccess
         val updatedConfig = config.copy(
             wallpaperId = wallpaper.id,
             customWallpaperPath = remoteWallpaper
         )
         preferencesRepository.setWallpaperId(wallpaper.id, remoteWallpaper)
-        val cfgJson = preferencesRepository.serializeConfigToJson(updatedConfig)
-        adbClient.pushBytes(cfgJson.toByteArray(Charsets.UTF_8), "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+        val cfgBytes = preferencesRepository.serializeConfigToJson(updatedConfig).toByteArray(Charsets.UTF_8)
+        adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_APP_FILES_DIR}/config.json")
+        adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
         onProgress(1f)
         onLog(
             "Install Wallpaper → ${wallpaper.name}",
-            if (pushRes.isSuccess) "Pushed 1080p wallpaper (${jpegBytes.size / 1024} KB) & synced to TV!" else "Wallpaper push failed",
-            pushRes.isFailure
+            if (pushOk) "Pushed 1080p wallpaper (${jpegBytes.size / 1024} KB) & synced to TV!" else "Wallpaper push failed",
+            !pushOk
         )
-        pushRes.isSuccess
+        pushOk
+    }
+
+    suspend fun pushCustomPhotoWallpaperToTv(
+        uri: Uri,
+        sharper4k: Boolean,
+        config: ThemeAndLauncherConfig,
+        onLog: (String, String, Boolean) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        val rawBitmap = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+        }.getOrNull() ?: return@withContext false
+
+        val targetW = if (sharper4k) 3840 else 1920
+        val targetH = if (sharper4k) 2160 else 1080
+        val scale = minOf(targetW.toFloat() / rawBitmap.width.coerceAtLeast(1), targetH.toFloat() / rawBitmap.height.coerceAtLeast(1), 1f)
+        val outW = (rawBitmap.width * scale).toInt().coerceAtLeast(640)
+        val outH = (rawBitmap.height * scale).toInt().coerceAtLeast(360)
+        val scaled = if (outW != rawBitmap.width || outH != rawBitmap.height) {
+            android.graphics.Bitmap.createScaledBitmap(rawBitmap, outW, outH, true)
+        } else rawBitmap
+
+        val baos = java.io.ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, if (sharper4k) 92 else 86, baos)
+        val jpegBytes = baos.toByteArray()
+
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR} ${SafeDebloatEngine.TV_APP_FILES_DIR}")
+        val remoteWallpaper = "${SafeDebloatEngine.TV_APP_FILES_DIR}/wallpaper.jpg"
+        val r1 = adbClient.pushBytes(jpegBytes, remoteWallpaper)
+        val r2 = adbClient.pushBytes(jpegBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg")
+        val ok = r1.isSuccess || r2.isSuccess
+        if (ok) {
+            preferencesRepository.setWallpaperId("custom_photo", remoteWallpaper)
+            val updated = config.copy(wallpaperId = "custom_photo", customWallpaperPath = remoteWallpaper)
+            val cfgBytes = preferencesRepository.serializeConfigToJson(updated).toByteArray(Charsets.UTF_8)
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_APP_FILES_DIR}/config.json")
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+        }
+        onLog(
+            "Push Custom Photo (${if (sharper4k) "4K" else "1080p"})",
+            if (ok) "Sent ${outW}x${outH} (${jpegBytes.size / 1024} KB) to TV!" else "Photo transfer failed",
+            !ok
+        )
+        ok
+    }
+
+    suspend fun clearSingleAppCache(packageName: String, onLog: (String, String, Boolean) -> Unit): Boolean {
+        val r1 = adbClient.shell("rm -rf /sdcard/Android/data/$packageName/cache/* 2>/dev/null; pm trim-caches 999G")
+        onLog("Clear Cache → $packageName", r1.output.ifBlank { "Cache cleared!" }, !r1.success)
+        return r1.success
     }
 
     suspend fun collectLiveTelemetry(onLog: (String, String, Boolean) -> Unit): TvHardwareTelemetry {
@@ -441,25 +493,28 @@ class TvProToolbox(
         config: ThemeAndLauncherConfig,
         onLog: (String, String, Boolean) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR} ${SafeDebloatEngine.TV_APP_FILES_DIR}")
         val scaled = android.graphics.Bitmap.createScaledBitmap(bitmap, 1920, 1080, true)
         val baos = java.io.ByteArrayOutputStream()
         scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
         val jpegBytes = baos.toByteArray()
-        val remoteWallpaper = "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg"
-        val pushRes = adbClient.pushBytes(jpegBytes, remoteWallpaper)
-        if (pushRes.isSuccess) {
+        val remoteWallpaper = "${SafeDebloatEngine.TV_APP_FILES_DIR}/wallpaper.jpg"
+        val r1 = adbClient.pushBytes(jpegBytes, remoteWallpaper)
+        val r2 = adbClient.pushBytes(jpegBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg")
+        val ok = r1.isSuccess || r2.isSuccess
+        if (ok) {
             preferencesRepository.setWallpaperId("custom_photo", remoteWallpaper)
             val updated = config.copy(wallpaperId = "custom_photo", customWallpaperPath = remoteWallpaper)
-            val cfgJson = preferencesRepository.serializeConfigToJson(updated)
-            adbClient.pushBytes(cfgJson.toByteArray(Charsets.UTF_8), "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+            val cfgBytes = preferencesRepository.serializeConfigToJson(updated).toByteArray(Charsets.UTF_8)
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_APP_FILES_DIR}/config.json")
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
         }
         onLog(
             "Install AI Wallpaper → $label",
-            if (pushRes.isSuccess) "Installed 1080p AI wallpaper (${jpegBytes.size / 1024} KB) on TV!" else "Push failed",
-            pushRes.isFailure
+            if (ok) "Installed 1080p AI wallpaper (${jpegBytes.size / 1024} KB) on TV!" else "Push failed",
+            !ok
         )
-        pushRes.isSuccess
+        ok
     }
 
     fun exportDebloatProfileJson(brand: TvBrand, selectedPackages: Set<String>, dnsPreset: PrivateDnsPreset): String {
@@ -514,7 +569,7 @@ class TvProToolbox(
     ): Int = withContext(Dispatchers.IO) {
         val limited = uris.take(8)
         if (limited.isEmpty()) return@withContext 0
-        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR}")
+        adbClient.shell("mkdir -p ${SafeDebloatEngine.TV_MYTV_DIR} ${SafeDebloatEngine.TV_APP_FILES_DIR}")
         var pushed = 0
         limited.forEachIndexed { idx, uri ->
             onProgress("Sending photo ${idx + 1}/${limited.size} to TV...", (idx + 1f) / (limited.size + 1f))
@@ -522,16 +577,17 @@ class TvProToolbox(
                 context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
-                val remotePath = "${SafeDebloatEngine.TV_MYTV_DIR}/album_$pushed.jpg"
-                val res = adbClient.pushBytes(bytes, remotePath)
-                if (res.isSuccess) pushed++
+                val r1 = adbClient.pushBytes(bytes, "${SafeDebloatEngine.TV_APP_FILES_DIR}/album_$pushed.jpg")
+                val r2 = adbClient.pushBytes(bytes, "${SafeDebloatEngine.TV_MYTV_DIR}/album_$pushed.jpg")
+                if (r1.isSuccess || r2.isSuccess) pushed++
             }
         }
         if (pushed > 0) {
             preferencesRepository.setPhotoAlbumCount(pushed)
             val updated = config.copy(photoAlbumCount = pushed)
-            val cfgJson = preferencesRepository.serializeConfigToJson(updated)
-            adbClient.pushBytes(cfgJson.toByteArray(Charsets.UTF_8), "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
+            val cfgBytes = preferencesRepository.serializeConfigToJson(updated).toByteArray(Charsets.UTF_8)
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_APP_FILES_DIR}/config.json")
+            adbClient.pushBytes(cfgBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/config.json")
         }
         onLog("Photo Album Sync", "Pushed $pushed ambient photo(s) to TV", pushed == 0)
         pushed
