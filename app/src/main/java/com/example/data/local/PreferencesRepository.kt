@@ -55,6 +55,8 @@ class PreferencesRepository(private val context: Context) {
         val BUTTON_REMAPS = stringPreferencesKey("button_remaps_json")
         val SELECTED_BRAND = stringPreferencesKey("selected_tv_brand")
         val GITHUB_REPO_URL = stringPreferencesKey("github_repo_url")
+        val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val CUSTOM_GEMINI_ENDPOINT = stringPreferencesKey("custom_gemini_endpoint")
     }
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
@@ -63,11 +65,11 @@ class PreferencesRepository(private val context: Context) {
             surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.OLED_MIDNIGHT.id),
             cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: false,
             tvLauncherStyle = TvLauncherStyle.fromId(prefs[Keys.TV_LAYOUT] ?: TvLauncherStyle.APPLE_TV_HERO.id),
-            launcherLookId = prefs[Keys.LAUNCHER_LOOK_ID] ?: "apple_tv_hero",
+            launcherLookId = prefs[Keys.LAUNCHER_LOOK_ID] ?: "aurora_look",
             appLanguage = prefs[Keys.APP_LANGUAGE] ?: "en",
             wallpaperId = prefs[Keys.WALLPAPER_ID] ?: "aurora_horizon",
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
-            dockCount = (prefs[Keys.DOCK_COUNT] ?: 6).coerceIn(4, 7),
+            dockCount = (prefs[Keys.DOCK_COUNT] ?: 4).coerceIn(4, 7),
             pinnedPackages = decodeCsv(prefs[Keys.PINNED_PACKAGES]),
             hiddenPackages = decodeCsv(prefs[Keys.HIDDEN_PACKAGES]),
             lockedPackages = decodeCsv(prefs[Keys.LOCKED_PACKAGES]),
@@ -75,8 +77,8 @@ class PreferencesRepository(private val context: Context) {
             appSortOrder = TvAppSortOrder.fromId(prefs[Keys.APP_SORT_ORDER] ?: TvAppSortOrder.PINNED.id),
             showClockOnTv = prefs[Keys.SHOW_CLOCK_ON_TV] ?: true,
             showWeatherOnTv = prefs[Keys.SHOW_WEATHER_ON_TV] ?: true,
-            showRamOnTv = prefs[Keys.SHOW_RAM_ON_TV] ?: true,
-            showHdmiStripOnTv = prefs[Keys.SHOW_HDMI_STRIP_ON_TV] ?: true,
+            showRamOnTv = prefs[Keys.SHOW_RAM_ON_TV] ?: false,
+            showHdmiStripOnTv = prefs[Keys.SHOW_HDMI_STRIP_ON_TV] ?: false,
             photoAlbumCount = prefs[Keys.PHOTO_ALBUM_COUNT] ?: 0,
             bootTarget = BootTarget.fromId(prefs[Keys.BOOT_TARGET] ?: BootTarget.MY_TV_HOME.id),
             autoConnectEnabled = prefs[Keys.AUTO_CONNECT] ?: true,
@@ -88,7 +90,9 @@ class PreferencesRepository(private val context: Context) {
             parentalPin = prefs[Keys.PARENTAL_PIN] ?: "1234",
             homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false,
             buttonRemaps = decodeRemaps(prefs[Keys.BUTTON_REMAPS]),
-            githubRepoUrl = prefs[Keys.GITHUB_REPO_URL] ?: "https://github.com/gathin23/cleanyourtv"
+            githubRepoUrl = prefs[Keys.GITHUB_REPO_URL] ?: "https://github.com/gathin23/cleanyourtv",
+            customGeminiApiKey = prefs[Keys.CUSTOM_GEMINI_API_KEY] ?: "",
+            customGeminiEndpoint = prefs[Keys.CUSTOM_GEMINI_ENDPOINT] ?: ""
         )
     }
 
@@ -135,6 +139,13 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setGithubRepoUrl(url: String) {
         val cleaned = url.trim().ifBlank { "https://github.com/gathin23/cleanyourtv" }
         context.myTvDataStore.edit { it[Keys.GITHUB_REPO_URL] = cleaned }
+    }
+
+    suspend fun setCustomGeminiConfig(apiKey: String, endpoint: String) {
+        context.myTvDataStore.edit {
+            it[Keys.CUSTOM_GEMINI_API_KEY] = apiKey.trim()
+            it[Keys.CUSTOM_GEMINI_ENDPOINT] = endpoint.trim()
+        }
     }
 
     suspend fun setTvInfoWidgets(

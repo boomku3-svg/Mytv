@@ -242,6 +242,57 @@ class CleanYourTvEngine(
         }.getOrNull()
         markStep(0, AllCleanStepStatus.DONE, "Connected & Restore Point #${snapshotId ?: 1} saved")
 
+        // Check if My TV companion is already installed on the TV so we can drive the live
+        // golden-orb TvCleanProgressActivity canvas right from Phase 1!
+        var tvCompanionInstalled = adbClient.shellWithExitCode("pm list packages ${context.packageName}")
+            .output.contains("package:${context.packageName}", ignoreCase = true)
+
+        suspend fun pushTvProgressOverlay(
+            headline: String,
+            percent: Int,
+            restorePointReady: Boolean = true,
+            finished: Boolean = false,
+            launchActivity: Boolean = false
+        ) {
+            if (!tvCompanionInstalled) return
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("header", "CLEAN YOUR TV")
+                    put("repo", ownerRepo)
+                    put("headline", headline)
+                    put("subtitle", if (finished) "All clean! Launching your new Home screen..." else "Keep the TV on. Your phone shows the details.")
+                    put("percent", percent.coerceIn(0, 100))
+                    put("restorePointReady", restorePointReady)
+                    put("finished", finished)
+                }.toString().toByteArray(Charsets.UTF_8)
+                adbClient.shellWithExitCode("mkdir -p ${SafeDebloatEngine.TV_APP_FILES_DIR} ${SafeDebloatEngine.TV_MYTV_DIR}")
+                adbClient.pushBytes(payload, "${SafeDebloatEngine.TV_APP_FILES_DIR}/clean_progress.json")
+                adbClient.pushBytes(payload, "${SafeDebloatEngine.TV_MYTV_DIR}/clean_progress.json")
+                if (launchActivity && !finished) {
+                    val safeHeadline = headline.replace("\"", "").replace("'", "").take(48)
+                    val safeRepo = ownerRepo.replace("\"", "").replace("'", "").take(48)
+                    adbClient.shellWithExitCode(
+                        "am start -n $TV_PROGRESS_ACTIVITY_COMPONENT " +
+                            "--es header \"CLEAN YOUR TV\" " +
+                            "--es repo \"$safeRepo\" " +
+                            "--es headline \"$safeHeadline\" " +
+                            "--ei percent ${percent.coerceIn(0, 100)} " +
+                            "--ez restore_ready $restorePointReady"
+                    )
+                }
+            }
+        }
+
+        if (tvCompanionInstalled) {
+            pushTvProgressOverlay(
+                headline = "Restore point saved — inspecting repo...",
+                percent = 10,
+                restorePointReady = true,
+                launchActivity = true
+            )
+            onLog("TV Progress Canvas", "Launched CleanYourTV golden-orb progress screen on TV", false, false, 0)
+        }
+
         // =========================================================================
         // PHASE 1: Inspect GitHub Repo & Acquire Real Launcher APK
         // =========================================================================
@@ -294,16 +345,19 @@ class CleanYourTvEngine(
         //              Safely Disable Stock Launcher (STRICT ORDER!)
         // =========================================================================
         onProgressPercent(28, "Pushing & installing $activeLauncherPkg on TV...")
+        pushTvProgressOverlay("Installing clean launcher on TV...", 28, restorePointReady = true)
         markStep(2, AllCleanStepStatus.RUNNING, "Pushing to ${GitHubLauncherInstaller.REMOTE_TEMP_LAUNCHER_APK}...")
 
-        val cleanHomeLookId = if (parsedRepo.preferAppleTvCleanHome) "apple_tv_hero" else config.launcherLookId.ifBlank { "apple_tv_hero" }
+        val cleanHomeLookId = if (parsedRepo.preferAppleTvCleanHome) "aurora_look" else config.launcherLookId.ifBlank { "aurora_look" }
         val cleanHomeLook = LauncherLookCatalog.byId(cleanHomeLookId)
         val repoHomeConfig = config.copy(
             launcherLookId = cleanHomeLook.id,
             tvLauncherStyle = cleanHomeLook.fallbackStyle,
             wallpaperId = cleanHomeLook.wallpaperId,
+            dockCount = 4,
             showClockOnTv = true,
-            showRamOnTv = true
+            showRamOnTv = false,
+            showHdmiStripOnTv = false
         )
 
         val installResult = launcherInstaller.installVerifyAndActivateLauncher(
@@ -328,6 +382,7 @@ class CleanYourTvEngine(
         )
 
         if (!installResult.verifiedInstalled) {
+            pushTvProgressOverlay("Install halted — keeping TV safe", 100, restorePointReady = true, finished = true)
             markStep(2, AllCleanStepStatus.FAILED, installResult.message)
             markStep(3, AllCleanStepStatus.SKIPPED, if (installResult.signatureConflict) "Awaiting signature conflict confirmation" else "Aborted — APK install failed")
             return@withContext CleanYourTvRunResult(
@@ -348,6 +403,9 @@ class CleanYourTvEngine(
                 signatureConflictPackage = if (installResult.signatureConflict) activeLauncherPkg else null,
                 signatureConflictDetail = installResult.signatureConflictDetail
             )
+        }
+        if (activeLauncherPkg == context.packageName) {
+            tvCompanionInstalled = true
         }
         markStep(2, AllCleanStepStatus.DONE, "Installed $activeLauncherPkg & removed temp APK")
 
@@ -414,6 +472,7 @@ class CleanYourTvEngine(
 
         // 4a) Disable ONLY explicitly selected unwanted/bloat packages (never protected packages OR activeLauncherPkg!)
         onProgressPercent(66, "Post-install (a): Disabling selected bloat packages...")
+        pushTvProgressOverlay("Turning off ad & bloatware services...", 66, restorePointReady = true, launchActivity = true)
         markStep(4, AllCleanStepStatus.RUNNING, "Checking selected packages against TV...")
 
         val enabledNowSet = adbClient.shellWithExitCode("pm list packages -e").output
@@ -435,7 +494,9 @@ class CleanYourTvEngine(
         } else {
             explicitSafeTargets.forEachIndexed { idx, pkg ->
                 val pct = 66 + ((idx + 1) * 14 / explicitSafeTargets.size.coerceAtLeast(1))
-                onProgressPercent(pct, "Disabling ${friendlyPackageName(pkg)} (${idx + 1}/${explicitSafeTargets.size})...")
+                val friendly = friendlyPackageName(pkg)
+                onProgressPercent(pct, "Disabling $friendly (${idx + 1}/${explicitSafeTargets.size})...")
+                pushTvProgressOverlay("Turning off $friendly...", pct, restorePointReady = true)
                 val res = adbClient.shellWithExitCode("pm disable-user --user 0 $pkg")
                 val ok = res.exitCode == 0 && (
                     res.output.contains("disabled-user", ignoreCase = true) ||
@@ -465,6 +526,7 @@ class CleanYourTvEngine(
 
         // 4b) Apply network/DNS tweaks & cache trim
         onProgressPercent(83, "Post-install (b): Applying Private DNS & cache trim...")
+        pushTvProgressOverlay("Trimming caches & setting AdGuard DNS...", 83, restorePointReady = true)
         markStep(5, AllCleanStepStatus.RUNNING, "Trimming caches & configuring DNS...")
         proToolbox.deepTrimAllCaches { cmd, out, isErr -> onLog(cmd, out, isErr, false, if (isErr) 1 else 0) }
         proToolbox.cleanOrphanApksAndResiduals { cmd, out, isErr -> onLog(cmd, out, isErr, false, if (isErr) 1 else 0) }
@@ -488,6 +550,7 @@ class CleanYourTvEngine(
 
         // 4c) Apply selected launcher look/theme/wallpaper if supported
         onProgressPercent(91, "Post-install (c): Applying look, theme & wallpaper...")
+        pushTvProgressOverlay("Applying ${cleanHomeLook.name} Home look...", 91, restorePointReady = true)
         markStep(6, AllCleanStepStatus.RUNNING, "Syncing ${cleanHomeLook.name} & wallpaper...")
         if (acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) {
             val wp = WallpaperCatalog.byId(cleanHomeLook.wallpaperId)
@@ -510,6 +573,7 @@ class CleanYourTvEngine(
 
         // 4d) Verify core user apps remain launchable AND pressing HOME returns to the new launcher!
         onProgressPercent(96, "Post-install (d): Verifying core apps & Home key return...")
+        pushTvProgressOverlay("Finishing up & opening clean Home...", 100, restorePointReady = true, finished = true)
         markStep(7, AllCleanStepStatus.RUNNING, "Checking YouTube, Prime, Hotstar, Play Store, Settings & Home...")
         val postEnabledSet = adbClient.shellWithExitCode("pm list packages -e").output
             .lineSequence()

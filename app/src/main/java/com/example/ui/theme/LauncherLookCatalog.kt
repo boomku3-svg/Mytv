@@ -55,7 +55,62 @@ object LauncherLookCatalog {
     )
 
     val ALL_LOOKS: List<TvLauncherLook> = listOf(
-        // --- FEATURED FLAGSHIP FIRST (Apple TV & Projectivy) ---
+        // --- CLEAN YOUR TV SIGNATURE FLAGSHIP LOOKS FIRST ---
+        TvLauncherLook(
+            id = "aurora_look",
+            name = "Aurora",
+            category = "Flagship",
+            tagline = "CleanYourTV default: Aurora glow + 4-card full-bleed dock",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFF10E89B),
+            bgTop = Color(0xFF0A3230),
+            bgBottom = Color(0xFF05070B),
+            cardColor = Color(0xCC0E2226),
+            isFrostedGlass = true,
+            wallpaperId = "aurora_horizon"
+        ),
+        TvLauncherLook(
+            id = "cinema_lounge",
+            name = "Classic",
+            category = "Flagship",
+            tagline = "Deep crimson spotlight with spacious 4-card cinema dock",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFFFF4D6D),
+            bgTop = Color(0xFF3E0B17),
+            bgBottom = Color(0xFF070507),
+            cardColor = Color(0xDD1D0D13),
+            wallpaperId = "crimson_velvet"
+        ),
+        TvLauncherLook(
+            id = "frosted_glass",
+            name = "Glass",
+            category = "Flagship",
+            tagline = "Emerald-jade frosted glass glow with luminous dock",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFF34D399),
+            bgTop = Color(0xFF0E3E3B),
+            bgBottom = Color(0xFF05090C),
+            cardColor = Color(0x99132E2D),
+            isFrostedGlass = true,
+            wallpaperId = "glass_prism"
+        ),
+        TvLauncherLook(
+            id = "scenery_vista",
+            name = "Scenes",
+            category = "Flagship",
+            tagline = "Twilight mountain silhouette canvas with clean 4-card dock",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFFFB923C),
+            bgTop = Color(0xFF312244),
+            bgBottom = Color(0xFF080A10),
+            cardColor = Color(0xB8171324),
+            isFrostedGlass = true,
+            wallpaperId = "emerald_peaks"
+        ),
         TvLauncherLook(
             id = "apple_tv_hero",
             name = "Apple TV",
@@ -82,33 +137,6 @@ object LauncherLookCatalog {
             bgBottom = Color(0xFF06090F),
             cardColor = Color(0xDD151E2E),
             wallpaperId = "obsidian_wave"
-        ),
-        TvLauncherLook(
-            id = "aurora_look",
-            name = "Aurora",
-            category = "Scenic",
-            tagline = "Northern lights glow over crisp floating cards",
-            layoutKind = LauncherLayoutKind.HERO_DOCK,
-            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
-            accent = Color(0xFF10E89B),
-            bgTop = Color(0xFF0A3230),
-            bgBottom = Color(0xFF07111A),
-            cardColor = Color(0xCC0E2226),
-            isFrostedGlass = true,
-            wallpaperId = "aurora_horizon"
-        ),
-        TvLauncherLook(
-            id = "cinema_lounge",
-            name = "Cinema",
-            category = "Cinema",
-            tagline = "Theater spotlight stage with widescreen poster shelf",
-            layoutKind = LauncherLayoutKind.BIG_SHELF,
-            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
-            accent = Color(0xFFFF4D6D),
-            bgTop = Color(0xFF2B0B14),
-            bgBottom = Color(0xFF090507),
-            cardColor = Color(0xDD1D0D13),
-            wallpaperId = "crimson_velvet"
         ),
         TvLauncherLook(
             id = "midnight_pro",
@@ -180,20 +208,6 @@ object LauncherLookCatalog {
             wallpaperId = "golden_horizon"
         ),
         TvLauncherLook(
-            id = "frosted_glass",
-            name = "Frosted Glass",
-            category = "Flagship",
-            tagline = "Translucent vision-style glass tiles & soft highlights",
-            layoutKind = LauncherLayoutKind.HERO_DOCK,
-            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
-            accent = Color(0xFF93C5FD),
-            bgTop = Color(0xFF1B2B48),
-            bgBottom = Color(0xFF0D1424),
-            cardColor = Color(0x99263859),
-            isFrostedGlass = true,
-            wallpaperId = "glass_prism"
-        ),
-        TvLauncherLook(
             id = "nordic_autumn",
             name = "Nordic Autumn",
             category = "Scenic",
@@ -205,20 +219,6 @@ object LauncherLookCatalog {
             bgBottom = Color(0xFF100A09),
             cardColor = Color(0xCC241510),
             wallpaperId = "amber_dunes"
-        ),
-        TvLauncherLook(
-            id = "scenery_vista",
-            name = "Scenery",
-            category = "Scenic",
-            tagline = "Full-bleed landscape canvas with slim bottom dock",
-            layoutKind = LauncherLayoutKind.APP_STRIP,
-            fallbackStyle = TvLauncherStyle.FOCUS_MODE,
-            accent = Color(0xFF34D399),
-            bgTop = Color(0xFF0D332B),
-            bgBottom = Color(0xFF071316),
-            cardColor = Color(0xB80E2220),
-            isFrostedGlass = true,
-            wallpaperId = "emerald_peaks"
         ),
         TvLauncherLook(
             id = "six_columns",
@@ -454,6 +454,12 @@ object LauncherLookCatalog {
 
     fun findBestMatch(query: String): TvLauncherLook {
         val q = query.trim().lowercase()
+        when {
+            "classic" in q || "cinema" in q -> return byId("cinema_lounge")
+            "glass" in q || "frosted" in q -> return byId("frosted_glass")
+            "scene" in q || "scenery" in q || "mountain" in q -> return byId("scenery_vista")
+            "aurora" in q -> return byId("aurora_look")
+        }
         return ALL_LOOKS.firstOrNull { it.id == q || it.name.lowercase() == q }
             ?: ALL_LOOKS.firstOrNull { it.name.lowercase().contains(q) || it.tagline.lowercase().contains(q) }
             ?: ALL_LOOKS.first()

@@ -59,6 +59,7 @@ import com.example.ext.TvHealthHistoryStore
 import com.example.launcher.installer.GitHubLauncherInstaller
 import com.example.profiles.export.TvProfileExportService
 import com.example.remote.input.TvRemoteInputService
+import com.example.ui.theme.LauncherLookCatalog
 import com.example.ui.theme.ThemeCatalog
 import com.example.ui.theme.TvLauncherLook
 import com.example.ui.theme.WallpaperCatalog
@@ -595,19 +596,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                if (!ensureFirebaseInitialized(getApplication())) {
-                    appendAiError("Firebase AI could not initialize on this build. Please reinstall the latest APK.")
-                    return@launch
-                }
                 val state = _uiState.value
                 val cfg = themeConfig.value
                 val statusSummary = buildString {
                     append(if (adbClient.isConnected) "Connected to ${state.connectedTvName} (${state.connectedTvIp}, Brand=${state.selectedBrand.displayName})" else "TV currently disconnected")
-                    append(" | Theme=${cfg.themeId} | CartoonUI=${cfg.cartoonUiEnabled} | Wallpaper=${cfg.wallpaperId} | Layout=${cfg.tvLauncherStyle.label}")
+                    append(" | Theme=${cfg.themeId} | CartoonUI=${cfg.cartoonUiEnabled} | Wallpaper=${cfg.wallpaperId} | Look=${cfg.launcherLookId}")
                 }
                 val plan = aiAutoPilot.planActions(
+                    context = getApplication(),
                     userPrompt = trimmed,
                     tvStatusSummary = statusSummary,
+                    customApiKey = cfg.customGeminiApiKey,
+                    customEndpoint = cfg.customGeminiEndpoint,
                     onStreamProgress = { msg -> _uiState.update { it.copy(aiStatusText = msg) } }
                 )
 
@@ -622,7 +622,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     id = aiMsgCounter.getAndIncrement(),
                     isUser = false,
                     text = plan.reply,
-                    executedActions = executedBadges
+                    executedActions = executedBadges,
+                    providerLabel = plan.providerLabel
                 )
                 _uiState.update {
                     it.copy(
@@ -633,12 +634,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI Auto-Pilot timed out", e)
-                appendAiError("Gemini AI timed out after fallback attempt. Please check your internet connection and try again.")
+                appendAiError("AI request timed out. Please check your internet connection or try a direct TV command.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI Auto-Pilot failed", e)
-                appendAiError(e.localizedMessage ?: "Gemini AI failed to process request.")
+                appendAiError(e.localizedMessage ?: "AI could not process request.")
             }
         }
     }
@@ -664,6 +665,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun executeAiAction(action: AiTvAction): String {
         val connected = adbClient.isConnected
         return when (action.type) {
+            "RUN_GITHUB_REPO" -> {
+                val repoTarget = action.value.trim().ifBlank { CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
+                preferencesRepository.setGithubRepoUrl(repoTarget)
+                startAllCleanCleanYourTv(repoUrlOverride = repoTarget)
+                val shortName = CleanYourTvEngine.parseGitHubOwnerRepo(repoTarget)
+                    ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+                "Started Live TV Install ($shortName)"
+            }
             "INSTALL_WALLPAPER" -> {
                 val wp = WallpaperCatalog.findBestMatch(action.value)
                 preferencesRepository.setWallpaperId(wp.id)
@@ -687,10 +696,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (enabled) "Cartoon UI ON" else "Sleek OLED UI ON"
             }
             "SET_LAUNCHER_STYLE" -> {
-                val style = TvLauncherStyle.fromId(action.value.lowercase())
-                preferencesRepository.setTvLauncherStyle(style)
-                if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
-                "Layout → ${style.label}"
+                val v = action.value.lowercase()
+                val mappedLookId = when {
+                    "aurora" in v -> "aurora_look"
+                    "classic" in v -> "cinema_lounge"
+                    "glass" in v -> "glass_blur"
+                    "scenes" in v -> "scenic_mountain"
+                    "apple" in v -> "apple_tv_hero"
+                    else -> null
+                }
+                if (mappedLookId != null) {
+                    val look = LauncherLookCatalog.byId(mappedLookId)
+                    preferencesRepository.setLauncherLook(look.id, look.fallbackStyle, look.wallpaperId)
+                    if (connected) {
+                        debloatEngine.syncConfigToTv(
+                            themeConfig.value.copy(
+                                launcherLookId = look.id,
+                                tvLauncherStyle = look.fallbackStyle,
+                                wallpaperId = look.wallpaperId
+                            ),
+                            ::appendLog
+                        )
+                    }
+                    "TV Look → ${look.name}"
+                } else {
+                    val style = TvLauncherStyle.fromId(v)
+                    preferencesRepository.setTvLauncherStyle(style)
+                    if (connected) debloatEngine.syncConfigToTv(themeConfig.value.copy(tvLauncherStyle = style), ::appendLog)
+                    "Layout → ${style.label}"
+                }
             }
             "INSTALL_MYTV_LAUNCHER" -> {
                 if (!connected) return "Connect TV to install launcher"
@@ -2035,6 +2069,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setCustomGeminiConfig(apiKey: String, endpoint: String) {
+        viewModelScope.launch {
+            preferencesRepository.setCustomGeminiConfig(apiKey, endpoint)
+            val msg = if (apiKey.isBlank()) {
+                "Cleared custom Gemini API key. Using Firebase AI + Local TV Engine."
+            } else {
+                "Saved custom Gemini API fallback key securely on device."
+            }
+            showBanner(msg)
+        }
+    }
+
     // --- AI CUSTOM 16:9 WALLPAPER STUDIO ---
 
     fun generateAiWallpaper(prompt: String) {
@@ -2046,11 +2092,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(aiWallpaperState = AiWallpaperUiState.Loading(trimmed)) }
             try {
-                if (!ensureFirebaseInitialized(getApplication())) {
-                    _uiState.update { it.copy(aiWallpaperState = AiWallpaperUiState.Error("Firebase AI is not initialized on this build.")) }
-                    return@launch
-                }
-                val bitmap = aiWallpaperGenerator.generateWidescreenWallpaper(trimmed)
+                val bitmap = aiWallpaperGenerator.generateWidescreenWallpaper(
+                    context = getApplication(),
+                    userPrompt = trimmed,
+                    customApiKey = themeConfig.value.customGeminiApiKey
+                )
                 _uiState.update {
                     it.copy(
                         aiWallpaperState = AiWallpaperUiState.Success(bitmap = bitmap, prompt = trimmed),

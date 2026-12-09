@@ -195,7 +195,14 @@ fun ThemeAndLauncherScreen(
                         FilterChip(
                             selected = activeSection == idx,
                             onClick = { activeSection = idx },
-                            label = { Text(label, maxLines = 1, fontWeight = if (activeSection == idx) FontWeight.ExtraBold else FontWeight.Medium) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (activeSection == idx) FontWeight.ExtraBold else FontWeight.Medium
+                                )
+                            },
                             modifier = Modifier.weight(1f).testTag("looks_tab_$idx")
                         )
                     }
@@ -693,7 +700,7 @@ fun ThemeAndLauncherScreen(
                                 Text("AI 16:9 TV Wallpaper Studio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                             }
                             Text(
-                                "Describe any scene — Gemini creates a custom 16:9 widescreen wallpaper and installs it on your TV.",
+                                "Describe any scene — Gemini creates a custom 16:9 widescreen wallpaper via Firebase AI (or your optional Settings API key) and installs it on your TV.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -796,12 +803,16 @@ fun ThemeAndLauncherScreen(
                                     Text("Cartoon Pop UI & Animations", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                                     Text("Toggle between Obsidian luxury dark and playful Cartoon UI", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                Spacer(Modifier.width(12.dp))
                                 Switch(checked = config.cartoonUiEnabled, onCheckedChange = onToggleCartoonUi, modifier = Modifier.testTag("cartoon_ui_switch"))
                             }
-                            Spacer(Modifier.height(8.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Spacer(Modifier.height(10.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 SurfaceMode.entries.forEach { mode ->
-                                    FilterChip(selected = config.surfaceMode == mode, onClick = { onSelectSurfaceMode(mode) }, label = { Text(mode.label) })
+                                    FilterChip(selected = config.surfaceMode == mode, onClick = { onSelectSurfaceMode(mode) }, label = { Text(mode.label, maxLines = 1) })
                                 }
                             }
                         }

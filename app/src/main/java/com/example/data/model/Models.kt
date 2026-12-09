@@ -246,11 +246,11 @@ data class ThemeAndLauncherConfig(
     val surfaceMode: SurfaceMode = SurfaceMode.OLED_MIDNIGHT,
     val cartoonUiEnabled: Boolean = false,
     val tvLauncherStyle: TvLauncherStyle = TvLauncherStyle.APPLE_TV_HERO,
-    val launcherLookId: String = "apple_tv_hero",
+    val launcherLookId: String = "aurora_look",
     val appLanguage: String = "en",
     val wallpaperId: String = "aurora_horizon",
     val customWallpaperPath: String = "",
-    val dockCount: Int = 6,
+    val dockCount: Int = 4,
     val pinnedPackages: List<String> = emptyList(),
     val hiddenPackages: List<String> = emptyList(),
     val lockedPackages: List<String> = emptyList(),
@@ -258,8 +258,8 @@ data class ThemeAndLauncherConfig(
     val appSortOrder: TvAppSortOrder = TvAppSortOrder.PINNED,
     val showClockOnTv: Boolean = true,
     val showWeatherOnTv: Boolean = true,
-    val showRamOnTv: Boolean = true,
-    val showHdmiStripOnTv: Boolean = true,
+    val showRamOnTv: Boolean = false,
+    val showHdmiStripOnTv: Boolean = false,
     val photoAlbumCount: Int = 0,
     val bootTarget: BootTarget = BootTarget.MY_TV_HOME,
     val autoConnectEnabled: Boolean = true,
@@ -271,7 +271,9 @@ data class ThemeAndLauncherConfig(
     val parentalPin: String = "1234",
     val homeKeyInterceptorEnabled: Boolean = false,
     val buttonRemaps: Map<Int, String> = emptyMap(),
-    val githubRepoUrl: String = "https://github.com/Gathin23/cleanyourtv.git"
+    val githubRepoUrl: String = "https://github.com/gathin23/cleanyourtv",
+    val customGeminiApiKey: String = "",
+    val customGeminiEndpoint: String = ""
 )
 
 @Immutable
@@ -365,5 +367,6 @@ data class AiChatMessage(
     val isUser: Boolean,
     val text: String,
     val executedActions: List<String> = emptyList(),
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val providerLabel: String = ""
 )

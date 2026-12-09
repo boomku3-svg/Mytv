@@ -21,32 +21,44 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.ai.getFirebaseInitStatus
 import com.example.data.local.SavedTvEntity
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.ui.i18n.LocalAppStrings
@@ -166,10 +178,15 @@ fun QuickSettingsBottomSheet(
     onSelectLanguage: (String) -> Unit,
     onToggleLiveMirrorAuto: (Boolean) -> Unit,
     onConnectSavedTv: (SavedTvEntity) -> Unit,
+    onSaveCustomGeminiConfig: (apiKey: String, endpoint: String) -> Unit = { _, _ -> },
     onOpenSetupGuide: () -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalAppStrings.current
     val extended = LocalMyTvColors.current
+    val (firebaseReady, firebaseStatusLabel) = remember { getFirebaseInitStatus(context) }
+    var apiKeyDraft by remember(config.customGeminiApiKey) { mutableStateOf(config.customGeminiApiKey) }
+    var endpointDraft by remember(config.customGeminiEndpoint) { mutableStateOf(config.customGeminiEndpoint) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -178,6 +195,7 @@ fun QuickSettingsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -243,6 +261,81 @@ fun QuickSettingsBottomSheet(
                         onCheckedChange = onToggleLiveMirrorAuto,
                         modifier = Modifier.testTag("settings_live_mirror_switch")
                     )
+                }
+            }
+
+            // AI Provider Priority & Optional Gemini API Key Fallback
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, extended.glowStart.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = extended.glowStart)
+                            Text("AI Engine & Optional API Key", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = (if (firebaseReady) extended.success else extended.warning).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (firebaseReady) "Firebase Ready" else "Fallback Active",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (firebaseReady) extended.success else extended.warning,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Priority: Firebase AI ($firebaseStatusLabel) → Optional Gemini API Key → Local Hinglish/English TV Engine.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it },
+                        label = { Text("Optional Gemini API Key") },
+                        placeholder = { Text("Leave blank to use Firebase AI") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_gemini_api_key_input")
+                    )
+                    OutlinedTextField(
+                        value = endpointDraft,
+                        onValueChange = { endpointDraft = it },
+                        label = { Text("Custom Gemini Endpoint (optional)") },
+                        placeholder = { Text("Default Google Gemini API endpoint") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_gemini_endpoint_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { onSaveCustomGeminiConfig(apiKeyDraft, endpointDraft) },
+                            modifier = Modifier.weight(1f).testTag("settings_save_ai_key_btn")
+                        ) {
+                            Text("Save AI Settings", fontWeight = FontWeight.Bold)
+                        }
+                        if (config.customGeminiApiKey.isNotBlank() || apiKeyDraft.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    apiKeyDraft = ""
+                                    endpointDraft = ""
+                                    onSaveCustomGeminiConfig("", "")
+                                },
+                                modifier = Modifier.testTag("settings_clear_ai_key_btn")
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    }
                 }
             }
 

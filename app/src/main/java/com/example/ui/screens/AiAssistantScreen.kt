@@ -71,14 +71,14 @@ import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
 
 private val QUICK_AI_PROMPTS = listOf(
+    "Mere phone me GitHub repo install karo aur TV me ADB se auto install kar do",
     "Install Cloud Kingdom wallpaper on my TV",
     "Switch to Cartoon Bubblegum theme",
     "Clean TV ads & enable AdGuard DNS",
-    "Run Movie Night macro",
+    "Switch TV Home to Aurora look",
     "Speed up TV animations to 0.25x",
     "Mere TV me Aurora wallpaper lagao",
-    "Open YouTube on TV",
-    "Turn on Kids Mode with PIN 1234"
+    "Open YouTube on TV"
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -182,7 +182,11 @@ fun AiAssistantScreen(
                             contentPadding = 12.dp,
                             modifier = Modifier.fillMaxWidth(0.92f)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 if (msg.isError) {
                                     Icon(Icons.Filled.ErrorOutline, contentDescription = "Error", tint = extended.danger, modifier = Modifier.size(16.dp))
                                 } else if (!msg.isUser) {
@@ -194,6 +198,21 @@ fun AiAssistantScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (msg.isError) extended.danger else MaterialTheme.colorScheme.primary
                                 )
+                                if (!msg.isUser && msg.providerLabel.isNotBlank()) {
+                                    Spacer(Modifier.weight(1f))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = extended.glowStart.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = msg.providerLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extended.glowStart,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(text = msg.text, style = MaterialTheme.typography.bodyMedium)

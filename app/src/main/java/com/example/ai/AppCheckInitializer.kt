@@ -20,24 +20,42 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 @Volatile
 private var appCheckConfigured = false
 
+@Volatile
+private var lastFirebaseInitNote: String = ""
+
+/**
+ * Human-readable Firebase initialization health status for Settings & AI diagnostics.
+ */
+fun getFirebaseInitStatus(context: Context): Pair<Boolean, String> {
+    val ok = ensureFirebaseInitialized(context)
+    return if (ok) {
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull().orEmpty()
+        true to if (projectId.isNotBlank()) "Ready • $projectId" else "Ready • Firebase AI Logic"
+    } else {
+        false to lastFirebaseInitNote.ifBlank { "Not configured on this APK (fallback ready)" }
+    }
+}
+
 /**
  * Guarantees that the default [FirebaseApp] is initialized in this process before any
- * `Firebase.ai` / `FirebaseAppCheck` call — even on stripped release builds or TV processes
- * where ContentProvider auto-init may have been skipped.
+ * `Firebase.ai` / `FirebaseAppCheck` call — safely guarding against missing config or
+ * stripped resources so the app never crashes or blocks AI fallback providers.
  */
 fun ensureFirebaseInitialized(context: Context): Boolean {
     val appCtx = context.applicationContext ?: context
     return try {
         if (FirebaseApp.getApps(appCtx).isNotEmpty()) {
+            lastFirebaseInitNote = "FirebaseApp active"
             return true
         }
         val initialized = FirebaseApp.initializeApp(appCtx)
         if (initialized != null) {
+            lastFirebaseInitNote = "Initialized via google-services.json"
             Log.d(TAG, "FirebaseApp initialized via default resources.")
             return true
         }
 
-        // Defensive fallback: manually read Firebase string resources (generated from google-services.json)
+        // Defensive fallback: read Firebase string resources explicitly preserved by res/raw/keep.xml
         fun readRes(name: String): String? {
             val id = appCtx.resources.getIdentifier(name, "string", appCtx.packageName)
             return if (id != 0) appCtx.getString(id).takeIf { it.isNotBlank() } else null
@@ -54,13 +72,16 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
             readRes("gcm_defaultSenderId")?.let { builder.setGcmSenderId(it) }
             readRes("google_storage_bucket")?.let { builder.setStorageBucket(it) }
             FirebaseApp.initializeApp(appCtx, builder.build())
+            lastFirebaseInitNote = "Initialized via preserved resources ($projectId)"
             Log.d(TAG, "FirebaseApp initialized via fallback FirebaseOptions (project=$projectId).")
             true
         } else {
-            Log.e(TAG, "Firebase string resources missing (google_app_id=$appId, project_id=$projectId).")
+            lastFirebaseInitNote = "Firebase config missing in APK (google_app_id=${appId != null}, google_api_key=${apiKey != null})"
+            Log.w(TAG, lastFirebaseInitNote)
             false
         }
     } catch (e: Exception) {
+        lastFirebaseInitNote = "Firebase init error: ${e.localizedMessage ?: e.javaClass.simpleName}"
         Log.e(TAG, "Failed to ensure FirebaseApp initialization", e)
         false
     }
@@ -74,7 +95,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val appCtx = context.applicationContext ?: context
         if (!ensureFirebaseInitialized(appCtx)) {
-            Log.e(TAG, "Skipping App Check setup because FirebaseApp could not be initialized.")
+            Log.w(TAG, "Skipping App Check setup because FirebaseApp could not be initialized.")
             return
         }
         if (appCheckConfigured && !BuildConfig.DEBUG) return
@@ -116,10 +137,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     appCheckConfigured = true
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
-                    Log.e(TAG, "recaptcha_site_key resource string is blank.")
+                    Log.w(TAG, "recaptcha_site_key resource string is blank.")
                 }
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+                Log.w(TAG, "recaptcha_site_key string resource not found in package.")
             }
         }
     } catch (e: Exception) {

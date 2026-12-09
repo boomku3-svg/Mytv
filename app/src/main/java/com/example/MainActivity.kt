@@ -231,6 +231,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
             onSelectLanguage = viewModel::setAppLanguage,
             onToggleLiveMirrorAuto = viewModel::setLiveMirrorAutoEnabled,
             onConnectSavedTv = { tv -> viewModel.connectToTv(tv.ipAddress, tv.port, tv.friendlyName) },
+            onSaveCustomGeminiConfig = viewModel::setCustomGeminiConfig,
             onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) }
         )
     }
