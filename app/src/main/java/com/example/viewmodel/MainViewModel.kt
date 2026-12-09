@@ -1354,19 +1354,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- ALL CLEAN (CLEANYOURTV ENGINE) + LIVE LOGS + 150s SAFETY WATCHDOG ---
+    // --- GITHUB REPO TV RUNNER & ALL CLEAN (CLEANYOURTV ENGINE) + 150s SAFETY WATCHDOG ---
 
-    fun startAllCleanCleanYourTv() {
+    fun setGithubRepoUrl(url: String) {
+        viewModelScope.launch {
+            preferencesRepository.setGithubRepoUrl(url)
+        }
+    }
+
+    fun startAllCleanCleanYourTv(repoUrlOverride: String? = null) {
         if (_uiState.value.allCleanState.isRunning) return
         allCleanJob?.cancel()
         watchdogJob?.cancel()
 
+        val activeRepoUrl = (repoUrlOverride ?: themeConfig.value.githubRepoUrl)
+            .trim()
+            .ifBlank { CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
+
         allCleanJob = viewModelScope.launch {
+            preferencesRepository.setGithubRepoUrl(activeRepoUrl)
+            val parsedLabel = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
+                ?.let { "${it.first}/${it.second}" } ?: "Gathin23/cleanyourtv"
+
             // Auto-reconnect to last saved TV if currently disconnected
             if (!adbClient.isConnected) {
                 val lastTv = runCatching { tvRepository.savedTvs.first().firstOrNull() }.getOrNull()
                 if (lastTv == null) {
-                    showBanner("Connect to your Android TV first from Home, then tap All Clean.", isError = true)
+                    showBanner("Connect to your Android TV first from Home, then tap Run.", isError = true)
                     return@launch
                 }
                 _uiState.update {
@@ -1375,8 +1389,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isVisible = true,
                             isRunning = true,
                             progressPercent = 2,
+                            tvDisplayName = lastTv.friendlyName.ifBlank { "Android TV" },
                             currentStepTitle = "Reconnecting to ${lastTv.friendlyName}...",
-                            steps = cleanYourTvEngine.initialSteps()
+                            repoUrl = activeRepoUrl,
+                            repoSourceLabel = parsedLabel,
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel)
                         )
                     )
                 }
@@ -1398,14 +1415,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             } else {
+                val tvLabel = _uiState.value.connectedTvName.ifBlank { "Android TV" }
                 _uiState.update {
                     it.copy(
                         allCleanState = AllCleanUiState(
                             isVisible = true,
                             isRunning = true,
                             progressPercent = 2,
-                            currentStepTitle = "Starting CleanYourTV Engine...",
-                            steps = cleanYourTvEngine.initialSteps()
+                            tvDisplayName = tvLabel,
+                            currentStepTitle = "Starting $parsedLabel on $tvLabel...",
+                            repoUrl = activeRepoUrl,
+                            repoSourceLabel = parsedLabel,
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel)
                         )
                     )
                 }
@@ -1422,9 +1443,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 tvName = tvName,
                 brand = brand,
                 config = themeConfig.value,
+                repoUrl = activeRepoUrl,
                 reconnectIfNeeded = {
                     val rec = adbClient.connect(tvIp, tvPort) {}
                     rec is AdbConnectResult.Connected
+                },
+                onStepsReplace = { newSteps ->
+                    _uiState.update { s ->
+                        s.copy(allCleanState = s.allCleanState.copy(steps = newSteps))
+                    }
                 },
                 onStepUpdate = { stepIdx, status, detail, autoFixNote ->
                     _uiState.update { s ->
@@ -1449,8 +1476,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     appendAllCleanLog(tag, msg, isErr, isAutoFix)
                     appendLog(tag, msg, isErr)
                 },
-                onRepoLabel = { label ->
-                    _uiState.update { s -> s.copy(allCleanState = s.allCleanState.copy(repoSourceLabel = label)) }
+                onRepoLabel = { label, filesParsed ->
+                    _uiState.update { s ->
+                        s.copy(
+                            allCleanState = s.allCleanState.copy(
+                                repoSourceLabel = label,
+                                repoFilesParsed = filesParsed
+                            )
+                        )
+                    }
                 }
             )
 
@@ -1463,6 +1497,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         watchdogSecondsRemaining = 150,
                         disabledCount = result.disabledCount,
                         autoFixCount = result.autoFixCount,
+                        repoFilesParsed = result.repoFilesParsed,
                         beforeRamMb = result.beforeRamMb,
                         afterRamMb = result.afterRamMb,
                         snapshotId = result.snapshotId,
@@ -1509,18 +1544,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         watchdogJob?.cancel()
         appendAllCleanLog("Verified", "User confirmed new TV Home screen is visible! All Clean locked in.", false, false)
         _uiState.update { s ->
-            val updatedSteps = s.allCleanState.steps.map { st ->
-                if (st.index == 7) st.copy(status = AllCleanStepStatus.DONE, detail = "Confirmed visible on TV!")
-                else st
-            }
             s.copy(
                 allCleanState = s.allCleanState.copy(
                     awaitingLauncherConfirmation = false,
                     isComplete = true,
-                    steps = updatedSteps,
                     currentStepTitle = "All Clean Complete & Verified!"
                 ),
-                statusBanner = "All Clean verified! ${s.allCleanState.disabledCount} bloat off • ${s.allCleanState.autoFixCount} auto-fix(es) • Apple TV Home active!",
+                statusBanner = "Clean verified! ${s.allCleanState.disabledCount} bloat off • ${s.allCleanState.autoFixCount} auto-fix(es) • Clean Home active!",
                 isStatusError = false
             )
         }
@@ -1533,7 +1563,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         watchdogJob?.cancel()
         viewModelScope.launch {
             val ac = _uiState.value.allCleanState
-            appendAllCleanLog("Stop & Undo", "Restoring stock TV launcher and reverting disabled packages...", false, true)
+            appendAllCleanLog("Stop & Undo", "Closing TV progress overlay, restoring stock TV launcher & packages...", false, true)
             _uiState.update { s ->
                 s.copy(
                     allCleanState = s.allCleanState.copy(
@@ -1544,6 +1574,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (adbClient.isConnected) {
+                // Close TV progress activity if open
+                adbClient.shell("am start -n ${CleanYourTvEngine.TV_PROGRESS_ACTIVITY_COMPONENT} --ez finish_progress true")
                 debloatEngine.restoreStockLauncher(ac.detectedStockLauncher) { cmd, out, isErr ->
                     appendAllCleanLog(cmd, out, isErr)
                 }

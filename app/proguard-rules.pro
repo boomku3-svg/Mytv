@@ -2,6 +2,7 @@
 -keep class com.example.data.local.** { *; }
 -keep class com.example.data.model.** { *; }
 -keep class com.example.tv.TvLauncherActivity { *; }
+-keep class com.example.tv.TvCleanProgressActivity { *; }
 -keep class com.example.tv.HomeKeyAccessibilityService { *; }
 
 # Firebase Core, Initialization, AI Logic & App Check (critical for compact release APK)

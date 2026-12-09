@@ -54,6 +54,7 @@ class PreferencesRepository(private val context: Context) {
         val HOME_KEY_INTERCEPTOR = booleanPreferencesKey("home_key_interceptor")
         val BUTTON_REMAPS = stringPreferencesKey("button_remaps_json")
         val SELECTED_BRAND = stringPreferencesKey("selected_tv_brand")
+        val GITHUB_REPO_URL = stringPreferencesKey("github_repo_url")
     }
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
@@ -86,7 +87,8 @@ class PreferencesRepository(private val context: Context) {
             kidsModeEnabled = prefs[Keys.KIDS_MODE] ?: false,
             parentalPin = prefs[Keys.PARENTAL_PIN] ?: "1234",
             homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false,
-            buttonRemaps = decodeRemaps(prefs[Keys.BUTTON_REMAPS])
+            buttonRemaps = decodeRemaps(prefs[Keys.BUTTON_REMAPS]),
+            githubRepoUrl = prefs[Keys.GITHUB_REPO_URL] ?: "https://github.com/Gathin23/cleanyourtv.git"
         )
     }
 
@@ -128,6 +130,11 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAppLanguage(languageCode: String) {
         context.myTvDataStore.edit { it[Keys.APP_LANGUAGE] = languageCode }
+    }
+
+    suspend fun setGithubRepoUrl(url: String) {
+        val cleaned = url.trim().ifBlank { "https://github.com/Gathin23/cleanyourtv.git" }
+        context.myTvDataStore.edit { it[Keys.GITHUB_REPO_URL] = cleaned }
     }
 
     suspend fun setTvInfoWidgets(

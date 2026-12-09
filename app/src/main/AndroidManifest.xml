@@ -75,6 +75,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Full-screen TV Live Cleaning Progress Visual (Golden Orb + Drifting Ad Cards) -->
+        <activity
+            android:name=".tv.TvCleanProgressActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MyApplication" />
+
         <!-- Optional Accessibility Listener to intercept physical Home button on restrictive TVs -->
         <service
             android:name=".tv.HomeKeyAccessibilityService"

@@ -1,50 +1,64 @@
 package com.example.ui.components
 
 import android.graphics.BitmapFactory
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -52,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.adb.AllCleanStepStatus
@@ -70,9 +85,32 @@ fun AllCleanProgressDialog(
 ) {
     if (!state.isVisible) return
     val extended = LocalMyTvColors.current
+    var showLogsDrawer by rememberSaveable { mutableStateOf(false) }
+    val stepListState = rememberLazyListState()
+    val logListState = rememberLazyListState()
+
     val previewBitmap = remember(liveMirrorBytes) {
         liveMirrorBytes?.let { bytes ->
             runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = (state.progressPercent / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(420),
+        label = "phone_clean_progress"
+    )
+
+    // Auto-scroll active step into view
+    val activeIdx = state.steps.indexOfFirst { it.status == AllCleanStepStatus.RUNNING }
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0) {
+            runCatching { stepListState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+        }
+    }
+    LaunchedEffect(state.logs.size, showLogsDrawer) {
+        if (showLogsDrawer && state.logs.isNotEmpty()) {
+            runCatching { logListState.animateScrollToItem(state.logs.lastIndex) }
         }
     }
 
@@ -83,85 +121,182 @@ fun AllCleanProgressDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.95f)
-                .heightIn(max = 760.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.5.dp, extended.glowStart.copy(alpha = 0.55f))
+                .fillMaxHeight(0.92f)
+                .testTag("all_clean_progress_dialog"),
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xFF07080B),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (state.awaitingLauncherConfirmation) "Can you see your new TV Home?"
-                            else if (state.isComplete) "All Clean Complete!"
-                            else "All Clean • CleanYourTV Engine",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = state.repoSourceLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                // Top Centered Pill ("Bedroom TV · Working") matching CleanYourTV Phone UI
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF14171F),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when {
+                                state.isRunning -> CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = Color(0xFFE7C77E)
+                                )
+                                state.awaitingLauncherConfirmation -> Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFE7C77E))
+                                )
+                                else -> Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = Color(0xFF4ADE80),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            val statusWord = when {
+                                state.isRunning -> "Working"
+                                state.awaitingLauncherConfirmation -> "Verify TV"
+                                else -> "Clean"
+                            }
+                            Text(
+                                text = "${state.tvDisplayName}  ·  $statusWord",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFD8DEE9),
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+
                     if (!state.isRunning && !state.awaitingLauncherConfirmation) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close All Clean")
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.align(Alignment.CenterEnd).size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color(0xFF8C93A4))
                         }
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Headline Row: "Making it clean" + "XX%" + Hairline Warm-Gold Progress Bar
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Bottom
                     ) {
                         Text(
-                            text = state.currentStepTitle.ifBlank { "Preparing..." },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
+                            text = when {
+                                state.awaitingLauncherConfirmation -> "Can you see it?"
+                                state.isComplete -> "Your TV is clean"
+                                else -> "Making it clean"
+                            },
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Light,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "${state.progressPercent}%",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = extended.glowStart
+                            color = Color(0xFFA7B0C0),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Normal
                         )
                     }
-                    LinearProgressIndicator(
-                        progress = { (state.progressPercent / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(8.dp))
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusCounterBadge("Bloat Off: ${state.disabledCount}", extended.success)
-                        StatusCounterBadge("Auto-Fixed: ${state.autoFixCount}", extended.glowStart)
-                        if (state.beforeRamMb > 0) {
-                            StatusCounterBadge("RAM: ${state.beforeRamMb}→${state.afterRamMb.coerceAtLeast(state.beforeRamMb)}MB", extended.glowEnd)
+                    Spacer(Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedProgress.coerceIn(0.01f, 1f))
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFC5963F), Color(0xFFFFE29A))
+                                    )
+                                )
+                        )
+                    }
+                }
+
+                // GitHub Repo Badge + Quick Counters Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF12151C),
+                        border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.28f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Code, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(14.dp))
+                            Text(
+                                text = state.repoSourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE7C77E),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (state.autoFixCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFE7C77E).copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.AutoFixHigh, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "${state.autoFixCount} Fixed",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE7C77E),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
 
+                // 150-Second Safety Watchdog & Live TV Preview Verification Card
                 if (state.awaitingLauncherConfirmation) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = extended.glowStart.copy(alpha = 0.12f),
-                        border = BorderStroke(1.5.dp, extended.glowStart),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF12161F),
+                        border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.65f))
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
@@ -169,139 +304,221 @@ fun AllCleanProgressDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Safety Watchdog: ${state.watchdogSecondsRemaining}s left",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = extended.warning
-                                )
-                                IconButton(onClick = onRefreshPreview, modifier = Modifier.size(30.dp)) {
-                                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh TV preview", modifier = Modifier.size(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        "Look at your TV screen",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
+                                Text(
+                                    text = "Auto-undo in ${state.watchdogSecondsRemaining}s",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE7C77E),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF070B12)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (previewBitmap != null) {
+                            if (previewBitmap != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.Black)
+                                ) {
                                     Image(
                                         bitmap = previewBitmap,
-                                        contentDescription = "Live TV Screen Verification",
+                                        contentDescription = "Live TV Preview",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                } else {
-                                    Text("Capturing live TV screen...", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.7f))
+                                    IconButton(
+                                        onClick = onRefreshPreview,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh TV Preview", tint = Color.White)
+                                    }
+                                }
+                            } else {
+                                TextButton(onClick = onRefreshPreview) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Capture Live TV Preview", color = Color(0xFFE7C77E))
                                 }
                             }
-                            Text(
-                                text = "Look at your TV. If you don't confirm before the timer hits 0, My TV automatically restores your original home screen.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Button(
                                     onClick = onConfirmLauncherVisible,
-                                    modifier = Modifier.weight(1.2f).testTag("all_clean_confirm_yes")
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4ADE80), contentColor = Color.Black),
+                                    modifier = Modifier.weight(1f).testTag("all_clean_confirm_yes_btn")
                                 ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
                                     Text("Yes, I see it", fontWeight = FontWeight.ExtraBold)
                                 }
                                 OutlinedButton(
                                     onClick = onStopAndUndo,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = extended.danger),
-                                    modifier = Modifier.weight(1f).testTag("all_clean_undo_no")
+                                    border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.7f)),
+                                    modifier = Modifier.weight(1f).testTag("all_clean_undo_no_btn")
                                 ) {
-                                    Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("No, put it back")
+                                    Text("No, put it back", color = extended.danger, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
                 }
 
+                // CleanYourTV-Style Vertical Step Checklist (exact visual rhythm of the screenshot!)
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 180.dp, max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    state = stepListState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(state.steps, key = { it.index }) { step ->
+                        val isDone = step.status == AllCleanStepStatus.DONE || step.status == AllCleanStepStatus.AUTO_FIXED
+                        val isRunning = step.status == AllCleanStepStatus.RUNNING
+                        val isFailed = step.status == AllCleanStepStatus.FAILED
+
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            when (step.status) {
-                                AllCleanStepStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                AllCleanStepStatus.DONE -> Icon(Icons.Filled.CheckCircle, contentDescription = "Done", tint = extended.success, modifier = Modifier.size(18.dp))
-                                AllCleanStepStatus.AUTO_FIXED -> Icon(Icons.Filled.AutoFixHigh, contentDescription = "Auto-fixed", tint = extended.glowStart, modifier = Modifier.size(18.dp))
-                                AllCleanStepStatus.FAILED -> Icon(Icons.Filled.ErrorOutline, contentDescription = "Failed", tint = extended.danger, modifier = Modifier.size(18.dp))
-                                else -> Icon(Icons.Filled.RadioButtonUnchecked, contentDescription = "Pending", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${step.index + 1}. ${step.title}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (step.detail.isNotBlank()) {
-                                    Text(
-                                        text = step.detail,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when (step.status) {
+                                    AllCleanStepStatus.DONE -> Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = "Done",
+                                        tint = Color(0xFF4ADE80),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    AllCleanStepStatus.AUTO_FIXED -> Icon(
+                                        Icons.Filled.AutoFixHigh,
+                                        contentDescription = "Auto-Fixed",
+                                        tint = Color(0xFFE7C77E),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    AllCleanStepStatus.RUNNING -> CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFFE7C77E)
+                                    )
+                                    AllCleanStepStatus.FAILED -> Icon(
+                                        Icons.Filled.ErrorOutline,
+                                        contentDescription = "Failed",
+                                        tint = extended.danger,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    else -> Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .border(1.4.dp, Color(0xFF565E70), CircleShape)
                                     )
                                 }
-                                step.autoFixNote?.let { fixNote ->
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
                                     Text(
-                                        text = "Auto-Fix: $fixNote",
+                                        text = step.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = when {
+                                            isRunning -> Color.White
+                                            isDone -> Color(0xFFCBD2DF)
+                                            isFailed -> extended.danger
+                                            else -> Color(0xFF7B8394)
+                                        },
+                                        fontWeight = if (isRunning) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (step.status == AllCleanStepStatus.AUTO_FIXED) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFE7C77E).copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "Auto-Fix",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFE7C77E),
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (step.detail.isNotBlank() && (isRunning || isFailed || step.status == AllCleanStepStatus.AUTO_FIXED)) {
+                                    Text(
+                                        text = step.autoFixNote ?: step.detail,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = extended.glowStart,
-                                        fontWeight = FontWeight.Bold
+                                        color = if (isFailed) extended.danger else Color(0xFF8E97A8),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
                         }
                     }
+                }
 
-                    if (state.logs.isNotEmpty()) {
-                        item {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.Terminal, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(16.dp))
-                                Text("Live Process Logs (${state.logs.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                // Expandable Live ADB & Auto-Fix Terminal Log Drawer
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF0E1117),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showLogsDrawer = !showLogsDrawer }
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                                .testTag("all_clean_toggle_logs_btn"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.Terminal, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = "Live ADB & Auto-Fix Logs (${state.logs.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFCBD2DF),
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
+                            Icon(
+                                imageVector = if (showLogsDrawer) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                contentDescription = "Toggle logs",
+                                tint = Color(0xFF8C93A4),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                        item {
-                            Column(
+                        AnimatedVisibility(visible = showLogsDrawer) {
+                            LazyColumn(
+                                state = logListState,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF070B12))
-                                    .padding(10.dp),
+                                    .height(130.dp)
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                state.logs.take(28).forEach { log ->
+                                items(state.logs, key = { it.id }) { line ->
                                     val color = when {
-                                        log.isAutoFix -> extended.glowStart
-                                        log.isError -> extended.danger
-                                        else -> extended.success
+                                        line.isAutoFix -> Color(0xFFE7C77E)
+                                        line.isError -> extended.danger
+                                        else -> Color(0xFF6EE7B7)
                                     }
                                     Text(
-                                        text = "[${log.timestamp}] ${log.tag}: ${log.message}",
+                                        text = "[${line.timestamp}] ${line.tag}: ${line.message}",
                                         fontFamily = JetBrainsMonoFamily,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 11.sp,
                                         color = color
                                     )
                                 }
@@ -310,21 +527,32 @@ fun AllCleanProgressDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    if (state.isRunning) {
-                        OutlinedButton(
+                // Bottom Footer Action: "Stop and undo" (matching exact CleanYourTV screenshot) or "Done"
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isRunning || state.awaitingLauncherConfirmation) {
+                        TextButton(
                             onClick = onStopAndUndo,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = extended.danger),
-                            modifier = Modifier.fillMaxWidth().testTag("all_clean_stop_undo")
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("all_clean_stop_undo_btn")
                         ) {
-                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop and Undo", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Stop and undo",
+                                color = Color(0xFFD8DEE9),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                    } else if (!state.awaitingLauncherConfirmation) {
+                    } else {
                         Button(
                             onClick = onDismiss,
-                            modifier = Modifier.fillMaxWidth().testTag("all_clean_done_close")
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFE7C77E),
+                                contentColor = Color(0xFF07080B)
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("all_clean_done_btn")
                         ) {
                             Text("Done", fontWeight = FontWeight.ExtraBold)
                         }
@@ -332,22 +560,5 @@ fun AllCleanProgressDialog(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun StatusCounterBadge(text: String, color: Color) {
-    Surface(
-        shape = CircleShape,
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.5f))
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
     }
 }

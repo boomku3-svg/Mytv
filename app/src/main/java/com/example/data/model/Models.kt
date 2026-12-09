@@ -267,7 +267,8 @@ data class ThemeAndLauncherConfig(
     val kidsModeEnabled: Boolean = false,
     val parentalPin: String = "1234",
     val homeKeyInterceptorEnabled: Boolean = false,
-    val buttonRemaps: Map<Int, String> = emptyMap()
+    val buttonRemaps: Map<Int, String> = emptyMap(),
+    val githubRepoUrl: String = "https://github.com/Gathin23/cleanyourtv.git"
 )
 
 @Immutable

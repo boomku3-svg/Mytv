@@ -33,11 +33,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -100,6 +103,8 @@ fun ThemeAndLauncherScreen(
     onSelectSurfaceMode: (SurfaceMode) -> Unit,
     onToggleCartoonUi: (Boolean) -> Unit,
     onApplyLauncherLook: (TvLauncherLook) -> Unit,
+    onRunGitHubRepo: (repoUrl: String) -> Unit,
+    onSaveGitHubRepoUrl: (repoUrl: String) -> Unit,
     onPushCustomPhotoWallpaper: (uri: Uri, sharper4k: Boolean) -> Unit,
     onInstallWallpaper: (WallpaperItem) -> Unit,
     onGenerateAiWallpaper: (String) -> Unit,
@@ -128,6 +133,7 @@ fun ThemeAndLauncherScreen(
     var selectedWpCat by rememberSaveable { mutableStateOf("All") }
     var aiPrompt by rememberSaveable { mutableStateOf("") }
     var sharper4kPhoto by rememberSaveable { mutableStateOf(true) }
+    var githubRepoInput by rememberSaveable(config.githubRepoUrl) { mutableStateOf(config.githubRepoUrl) }
 
     val customPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPushCustomPhotoWallpaper(uri, sharper4kPhoto)
@@ -169,6 +175,123 @@ fun ThemeAndLauncherScreen(
 
             when (activeSection) {
                 0 -> {
+                    // GitHub Repo A-to-Z TV Installer (Default: https://github.com/Gathin23/cleanyourtv.git)
+                    item {
+                        CartoonPopCard(borderColor = Color(0xFFE7C77E)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Code,
+                                        contentDescription = null,
+                                        tint = Color(0xFFE7C77E),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "GitHub Repo TV Installer (A-to-Z)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "Runs the GitHub repo directly on your TV — shows animated golden-orb progress on TV + Making It Clean checklist on phone + auto-fixes errors.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = githubRepoInput,
+                                onValueChange = { githubRepoInput = it },
+                                label = { Text("GitHub Repository URL") },
+                                placeholder = { Text("https://github.com/Gathin23/cleanyourtv.git") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("github_repo_url_input")
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFE7C77E).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clickable {
+                                            githubRepoInput = com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL
+                                            onSaveGitHubRepoUrl(githubRepoInput)
+                                        }
+                                        .testTag("github_repo_reset_default_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(13.dp))
+                                        Text(
+                                            text = "Default: Gathin23/cleanyourtv",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFE7C77E),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                listOf("TV Live Visual", "Auto Error-Fix", "150s Safe Undo").forEach { chip ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    ) {
+                                        Text(
+                                            text = chip,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    val url = githubRepoInput.trim().ifBlank { com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
+                                    githubRepoInput = url
+                                    onSaveGitHubRepoUrl(url)
+                                    onRunGitHubRepo(url)
+                                },
+                                enabled = !uiState.allCleanState.isRunning,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFE7C77E),
+                                    contentColor = Color(0xFF07080B)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("github_repo_run_button")
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (uiState.allCleanState.isRunning) "Running on TV (${uiState.allCleanState.progressPercent}%)..." else "Run GitHub Repo on TV",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+
                     // Featured Active Look Banner + Preview TV Button
                     item {
                         CartoonPopCard(borderColor = extended.glowStart) {
