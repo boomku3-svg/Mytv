@@ -23,6 +23,7 @@ import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
 import com.example.adb.TvProToolbox
 import com.example.adb.connection.TvConnectionManager
+import com.example.addons.AddonRegistry
 import com.example.ai.AiTvAction
 import com.example.ai.AiTvAutoPilot
 import com.example.ai.AiWallpaperGenerator
@@ -698,10 +699,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "SET_LAUNCHER_STYLE" -> {
                 val v = action.value.lowercase()
                 val mappedLookId = when {
+                    "dynamic" in v -> "glass_dynamic"
                     "aurora" in v -> "aurora_look"
-                    "classic" in v -> "cinema_lounge"
-                    "glass" in v -> "glass_blur"
-                    "scenes" in v -> "scenic_mountain"
+                    "nature" in v || "calm" in v -> "nature_calm"
+                    "cartoon" in v || "bubblegum" in v -> "cartoon_pop_look"
+                    "daylight" in v -> "daylight_glass"
+                    "classic" in v || "cinema" in v -> "cinema_lounge"
+                    "glass" in v -> "frosted_glass"
+                    "scenes" in v -> "scenery_vista"
                     "apple" in v -> "apple_tv_hero"
                     else -> null
                 }
@@ -1837,6 +1842,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun retryAllCleanWithAutoFix() {
+        val currentState = _uiState.value.allCleanState
+        val repoUrl = currentState.repoUrl.ifBlank { themeConfig.value.githubRepoUrl }
+        appendAllCleanLog(
+            "Auto-Fix Retry",
+            "Retrying TV install with full Auto-Fix enabled (temp clean, verifier unlock, safe signature reinstall & streamed fallback)...",
+            isError = false,
+            isAutoFix = true,
+            exitCode = null
+        )
+        _uiState.update { s ->
+            s.copy(
+                allCleanState = s.allCleanState.copy(
+                    failedReason = null,
+                    signatureConflictPackage = null,
+                    signatureConflictDetail = null,
+                    autoRollbackPerformed = false
+                )
+            )
+        }
+        startAllCleanCleanYourTv(
+            repoUrlOverride = repoUrl,
+            allowUninstallOnSignatureConflict = true
+        )
+    }
+
     fun stopAndUndoAllClean() {
         allCleanJob?.cancel()
         watchdogJob?.cancel()
@@ -2436,6 +2467,159 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusBanner = result.message, isStatusError = !result.success
                 )
             }
+        }
+    }
+
+    fun setDynamicAppGlow(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDynamicAppGlow(enabled)
+            if (adbClient.isConnected) {
+                debloatEngine.syncConfigToTv(themeConfig.value.copy(dynamicAppGlowEnabled = enabled), ::appendLog)
+            }
+            showBanner(if (enabled) "Dynamic App-Color Glow ON (synced to TV)" else "Dynamic App Glow OFF — using preset backdrop")
+        }
+    }
+
+    fun toggleAddon(addonId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setAddonEnabled(addonId, enabled)
+            val nextSet = if (enabled) themeConfig.value.enabledAddonIds + addonId else themeConfig.value.enabledAddonIds - addonId
+            if (adbClient.isConnected) {
+                debloatEngine.syncConfigToTv(themeConfig.value.copy(enabledAddonIds = nextSet), ::appendLog)
+                if (addonId == AddonRegistry.ID_ADGUARD_DNS) {
+                    val preset = if (enabled) PrivateDnsPreset.ADGUARD else PrivateDnsPreset.OFF
+                    _uiState.update { it.copy(activeDnsPreset = preset) }
+                    proToolbox.setPrivateDns(preset, ::appendLog)
+                }
+            }
+            val title = AddonRegistry.byId(addonId)?.title ?: addonId
+            showBanner("$title ${if (enabled) "enabled" else "disabled"}" + if (adbClient.isConnected) " & synced to TV" else "")
+        }
+    }
+
+    fun runAddonQuickAction(addonId: String) {
+        when (addonId) {
+            AddonRegistry.ID_ADGUARD_DNS -> setPrivateDns(PrivateDnsPreset.ADGUARD)
+            AddonRegistry.ID_RAM_CACHE_CLEANER -> runQuickMeasuredBoost()
+            else -> syncThemeConfigNow()
+        }
+    }
+
+    fun verifyAfterTvReboot() {
+        val tvIp = _uiState.value.connectedTvIp
+        val tvPort = _uiState.value.connectedTvPort
+        val activePkg = _uiState.value.allCleanState.resolvedLauncherPackage
+            .ifBlank { _uiState.value.activeLauncherPackage.orEmpty() }
+            .ifBlank { getApplication<Application>().packageName }
+        if (tvIp.isBlank()) {
+            showBanner("Connect to your TV before running a reboot check.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(
+                    allCleanState = s.allCleanState.copy(
+                        isVisible = true,
+                        isRunning = true,
+                        isComplete = false,
+                        awaitingLauncherConfirmation = false,
+                        failedReason = null,
+                        progressPercent = 15,
+                        currentStepTitle = "Rebooting TV ($tvIp) to verify default Home..."
+                    )
+                )
+            }
+            appendAllCleanLog("TV Reboot Check", "Sending `reboot` to $tvIp:$tvPort...", isError = false)
+            val rebootRes = adbClient.shellWithExitCode("reboot")
+            appendAllCleanLog("adb reboot", rebootRes.output.ifBlank { "Reboot signal sent" }, isError = false, exitCode = rebootRes.exitCode)
+            adbClient.disconnect()
+
+            _uiState.update { s ->
+                s.copy(
+                    allCleanState = s.allCleanState.copy(
+                        progressPercent = 35,
+                        currentStepTitle = "TV is restarting... waiting 16s before reconnecting"
+                    )
+                )
+            }
+            delay(16_000L)
+
+            var reconnected = false
+            for (attempt in 1..10) {
+                val pct = 35 + (attempt * 5)
+                _uiState.update { s ->
+                    s.copy(
+                        allCleanState = s.allCleanState.copy(
+                            progressPercent = pct.coerceAtMost(85),
+                            currentStepTitle = "Reconnecting to $tvIp:$tvPort (attempt $attempt/10)..."
+                        )
+                    )
+                }
+                val res = adbClient.connect(tvIp, tvPort) {}
+                if (res is AdbConnectResult.Connected) {
+                    reconnected = true
+                    appendAllCleanLog("TV Reconnected", "ADB back online after reboot on attempt $attempt!", isError = false, exitCode = 0)
+                    break
+                }
+                delay(5_000L)
+            }
+
+            if (!reconnected) {
+                val msg = "TV rebooted, waiting for Wi-Fi/ADB to wake up at $tvIp:$tvPort. Tap Connect once the TV Home screen finishes booting."
+                appendAllCleanLog("Reboot Reconnect", msg, isError = true, exitCode = -1)
+                _uiState.update { s ->
+                    s.copy(
+                        connectionStatus = ConnectionStatus.DISCONNECTED,
+                        allCleanState = s.allCleanState.copy(
+                            isRunning = false,
+                            isComplete = true,
+                            progressPercent = 100,
+                            currentStepTitle = msg
+                        ),
+                        statusBanner = msg,
+                        isStatusError = false
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { s ->
+                s.copy(
+                    connectionStatus = ConnectionStatus.CONNECTED,
+                    allCleanState = s.allCleanState.copy(
+                        progressPercent = 92,
+                        currentStepTitle = "Verifying $activePkg after cold reboot..."
+                    )
+                )
+            }
+            delay(1500L)
+            adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
+            delay(1000L)
+            val pkgCheck = adbClient.shellWithExitCode("pm list packages $activePkg")
+            val fgActivity = launcherInstaller.readCurrentForegroundActivity()
+            val verifiedHome = pkgCheck.output.contains("package:$activePkg", ignoreCase = true) &&
+                fgActivity.contains(activePkg, ignoreCase = true)
+
+            val finalMsg = if (verifiedHome) {
+                "Reboot verified! $activePkg returned as active default TV Home ($fgActivity)."
+            } else {
+                "TV is back online ($activePkg installed; active screen: ${fgActivity.ifBlank { "booting" }}). Press Home once on TV if prompted."
+            }
+            appendAllCleanLog("Reboot Verification", finalMsg, isError = !verifiedHome, exitCode = if (verifiedHome) 0 else 1)
+            _uiState.update { s ->
+                s.copy(
+                    allCleanState = s.allCleanState.copy(
+                        isRunning = false,
+                        isComplete = true,
+                        progressPercent = 100,
+                        currentStepTitle = finalMsg
+                    ),
+                    statusBanner = finalMsg,
+                    isStatusError = false
+                )
+            }
+            refreshInstalledLaunchers()
+            captureSingleMirrorFrame()
         }
     }
 

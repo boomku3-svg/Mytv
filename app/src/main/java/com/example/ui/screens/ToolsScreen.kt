@@ -79,9 +79,11 @@ import com.example.data.model.InstalledTvApp
 import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.RemoteButtonSlot
 import com.example.data.model.ThemeAndLauncherConfig
+import com.example.ui.components.AddonsHubCard
 import com.example.ui.components.CartoonPopCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMyTvColors
+import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
 
 private val REMAP_TARGET_OPTIONS: List<Pair<String?, String>> = listOf(
@@ -115,7 +117,10 @@ fun ToolsScreen(
     onToggleBatchApp: (String) -> Unit,
     onClearBatchSelection: () -> Unit,
     onBatchUninstallSelected: () -> Unit,
-    onExtractApkToUri: (packageName: String, destUri: Uri) -> Unit
+    onExtractApkToUri: (packageName: String, destUri: Uri) -> Unit,
+    onToggleDynamicAppGlow: (Boolean) -> Unit = {},
+    onToggleAddon: (addonId: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onRunAddonQuickAction: (addonId: String) -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
     var allowDowngrade by rememberSaveable { mutableStateOf(false) }
@@ -288,6 +293,17 @@ fun ToolsScreen(
                     )
                 }
             }
+        }
+
+        // 0.5. Modular TV Settings & Add-Ons Hub (AdGuard DNS, RAM Cleaner, Quick Inputs, Screensaver, Dock, Themes, ADB Remote)
+        item {
+            AddonsHubCard(
+                config = config,
+                isTvConnected = uiState.connectionStatus == ConnectionStatus.CONNECTED,
+                onToggleDynamicAppGlow = onToggleDynamicAppGlow,
+                onToggleAddon = onToggleAddon,
+                onRunAddonQuickAction = onRunAddonQuickAction
+            )
         }
 
         // 1. TidyTV-Style Send Files Category Hub + Split-APK Sideloader

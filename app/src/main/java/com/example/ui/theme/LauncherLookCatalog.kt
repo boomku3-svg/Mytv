@@ -55,12 +55,26 @@ object LauncherLookCatalog {
     )
 
     val ALL_LOOKS: List<TvLauncherLook> = listOf(
-        // --- CLEAN YOUR TV SIGNATURE FLAGSHIP LOOKS FIRST ---
+        // --- CLEAN YOUR TV GLASS & ANIMATED SIGNATURE LOOKS FIRST ---
+        TvLauncherLook(
+            id = "glass_dynamic",
+            name = "Glass Dynamic",
+            category = "Flagship",
+            tagline = "App-reactive ambient glow + liquid frosted glass 4-card dock",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFF38BDF8),
+            bgTop = Color(0xFF1A1024),
+            bgBottom = Color(0xFF05070B),
+            cardColor = Color(0xCC111622),
+            isFrostedGlass = true,
+            wallpaperId = "aurora_horizon"
+        ),
         TvLauncherLook(
             id = "aurora_look",
-            name = "Aurora",
+            name = "Glass Aurora",
             category = "Flagship",
-            tagline = "CleanYourTV default: Aurora glow + 4-card full-bleed dock",
+            tagline = "Aurora cyan-violet mist with frosted 4-card full-bleed dock",
             layoutKind = LauncherLayoutKind.HERO_DOCK,
             fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
             accent = Color(0xFF10E89B),
@@ -72,7 +86,7 @@ object LauncherLookCatalog {
         ),
         TvLauncherLook(
             id = "cinema_lounge",
-            name = "Classic",
+            name = "OLED Cinema",
             category = "Flagship",
             tagline = "Deep crimson spotlight with spacious 4-card cinema dock",
             layoutKind = LauncherLayoutKind.HERO_DOCK,
@@ -82,6 +96,20 @@ object LauncherLookCatalog {
             bgBottom = Color(0xFF070507),
             cardColor = Color(0xDD1D0D13),
             wallpaperId = "crimson_velvet"
+        ),
+        TvLauncherLook(
+            id = "nature_calm",
+            name = "Nature Calm",
+            category = "Flagship",
+            tagline = "Serene emerald misty forest light with gentle glass cards",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFF34D399),
+            bgTop = Color(0xFF0D2E25),
+            bgBottom = Color(0xFF050B09),
+            cardColor = Color(0xB80E221D),
+            isFrostedGlass = true,
+            wallpaperId = "forest_canopy"
         ),
         TvLauncherLook(
             id = "frosted_glass",
@@ -113,7 +141,7 @@ object LauncherLookCatalog {
         ),
         TvLauncherLook(
             id = "apple_tv_hero",
-            name = "Apple TV",
+            name = "Apple TV Dock",
             category = "Flagship",
             tagline = "Edge-to-edge cinema hero with floating top dock",
             layoutKind = LauncherLayoutKind.HERO_DOCK,
@@ -124,6 +152,34 @@ object LauncherLookCatalog {
             cardColor = Color(0xCC162033),
             isFrostedGlass = true,
             wallpaperId = "aurora_horizon"
+        ),
+        TvLauncherLook(
+            id = "cartoon_pop_look",
+            name = "Cartoon Pop",
+            category = "Flagship",
+            tagline = "Playful candy-violet & coral glow with bouncy oversized focus",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFFFF6B9D),
+            bgTop = Color(0xFF3B1554),
+            bgBottom = Color(0xFF10071B),
+            cardColor = Color(0xCC28123D),
+            isFrostedGlass = true,
+            wallpaperId = "pastel_clouds"
+        ),
+        TvLauncherLook(
+            id = "daylight_glass",
+            name = "Daylight",
+            category = "Minimal",
+            tagline = "Bright frost-sky airy glass mode for sunny living rooms",
+            layoutKind = LauncherLayoutKind.HERO_DOCK,
+            fallbackStyle = TvLauncherStyle.APPLE_TV_HERO,
+            accent = Color(0xFF0EA5E9),
+            bgTop = Color(0xFF2B4C7E),
+            bgBottom = Color(0xFF0F1B2E),
+            cardColor = Color(0xB81E314E),
+            isFrostedGlass = true,
+            wallpaperId = "arctic_mist"
         ),
         TvLauncherLook(
             id = "projectivy_clean",
@@ -455,10 +511,15 @@ object LauncherLookCatalog {
     fun findBestMatch(query: String): TvLauncherLook {
         val q = query.trim().lowercase()
         when {
-            "classic" in q || "cinema" in q -> return byId("cinema_lounge")
+            "dynamic" in q -> return byId("glass_dynamic")
+            "nature" in q || "calm" in q -> return byId("nature_calm")
+            "cartoon" in q || "pop" in q -> return byId("cartoon_pop_look")
+            "daylight" in q || "light" in q -> return byId("daylight_glass")
+            "classic" in q || "cinema" in q || "oled cinema" in q -> return byId("cinema_lounge")
+            "glass aurora" in q || "aurora" in q -> return byId("aurora_look")
             "glass" in q || "frosted" in q -> return byId("frosted_glass")
             "scene" in q || "scenery" in q || "mountain" in q -> return byId("scenery_vista")
-            "aurora" in q -> return byId("aurora_look")
+            "minimal grid" in q -> return byId("app_grid_pro")
         }
         return ALL_LOOKS.firstOrNull { it.id == q || it.name.lowercase() == q }
             ?: ALL_LOOKS.firstOrNull { it.name.lowercase().contains(q) || it.tagline.lowercase().contains(q) }

@@ -12,11 +12,17 @@ import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -52,6 +58,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Info
@@ -107,6 +114,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.example.addons.AddonRegistry
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvAppSortOrder
@@ -210,6 +218,8 @@ private fun TvLauncherRoot(
     var lastFocusedPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var contextMenuApp by remember { mutableStateOf<TvLaunchableApp?>(null) }
     var showInputsDialog by remember { mutableStateOf(false) }
+    var showSettingsDrawer by remember { mutableStateOf(false) }
+    var showAmbientScreensaver by remember { mutableStateOf(false) }
     var pinChallengeTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pinEntered by remember { mutableStateOf("") }
     var selectedSidebarCategory by rememberSaveable { mutableStateOf("All") }
@@ -354,6 +364,18 @@ private fun TvLauncherRoot(
         visibleApps.filterNot { it.packageName in pinnedSet }
     }
 
+    val focusedAppForGlow = remember(visibleApps, pinnedApps, lastFocusedPkg) {
+        visibleApps.firstOrNull { it.packageName == lastFocusedPkg } ?: pinnedApps.firstOrNull()
+    }
+    val dynamicGlowColor by animateColorAsState(
+        targetValue = dynamicGlowColorForApp(focusedAppForGlow?.packageName, focusedAppForGlow?.label),
+        animationSpec = tween(durationMillis = 520),
+        label = "tv_dynamic_app_glow"
+    )
+    val useDynamicGlow = config.dynamicAppGlowEnabled || activeLook.id == "glass_dynamic"
+    val showInputsPill = AddonRegistry.ID_QUICK_INPUTS in config.enabledAddonIds
+    val showDockAddOn = AddonRegistry.ID_APP_SHORTCUTS_DOCK in config.enabledAddonIds
+
     fun launchWithPinGuard(app: TvLaunchableApp) {
         val locked = app.packageName in config.lockedPackages || (config.kidsModeEnabled && app.packageName.contains("settings", true))
         if (locked) {
@@ -364,48 +386,23 @@ private fun TvLauncherRoot(
         }
     }
 
-    // Inputs / HDMI Switcher Dialog
-    if (showInputsDialog) {
-        AlertDialog(
-            onDismissRequest = { showInputsDialog = false },
-            icon = { Icon(Icons.Filled.Input, contentDescription = null, tint = activeLook.accent) },
-            title = { Text("TV Inputs & Sources") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("HDMI 1", "HDMI 2", "HDMI 3", "Live TV").forEach { src ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    showInputsDialog = false
-                                    runCatching {
-                                        val tvIntent = Intent(Intent.ACTION_VIEW, Uri.parse("content://android.media.tv/channel"))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(tvIntent)
-                                    }.onFailure {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        }
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Filled.Tv, contentDescription = null, tint = activeLook.accent, modifier = Modifier.size(18.dp))
-                                Text(src, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
+    fun moveAppInOrder(packageName: String, delta: Int) {
+        scope.launch {
+            val baseOrder = if (config.pinnedPackages.isNotEmpty()) {
+                (config.pinnedPackages + visibleApps.map { it.packageName }).distinct()
+            } else {
+                visibleApps.map { it.packageName }
+            }.toMutableList()
+            val idx = baseOrder.indexOf(packageName)
+            if (idx >= 0) {
+                val targetIdx = (idx + delta).coerceIn(0, baseOrder.lastIndex)
+                if (targetIdx != idx) {
+                    baseOrder.removeAt(idx)
+                    baseOrder.add(targetIdx, packageName)
+                    preferencesRepository.setPinnedPackages(baseOrder.take(12))
                 }
-            },
-            confirmButton = { TextButton(onClick = { showInputsDialog = false }) { Text("Close") } }
-        )
+            }
+        }
     }
 
     // 4-Digit Parental PIN Lock Dialog
@@ -456,6 +453,33 @@ private fun TvLauncherRoot(
                         Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (isPinned) "Unpin from Dock" else "Pin to Dock")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                moveAppInOrder(target.packageName, -1)
+                                contextMenuApp = null
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Move Left")
+                        }
+                        TextButton(
+                            onClick = {
+                                moveAppInOrder(target.packageName, +1)
+                                contextMenuApp = null
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Move Right")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
                     }
                     TextButton(
                         onClick = {
@@ -511,12 +535,14 @@ private fun TvLauncherRoot(
             .background(Color(0xFF05070B))
             .testTag("tv_launcher_root")
     ) {
-        // Authentic CleanYourTV Atmospheric Backdrop (Aurora / Classic / Glass / Scenes / Custom Photo)
+        // Authentic CleanYourTV Atmospheric Backdrop (Glass Dynamic / Aurora / Classic / Nature Calm / Glass / Scenes / Custom Photo)
         CleanYourTvBackdrop(
             look = activeLook,
             wallpaperId = config.wallpaperId,
             activeWallpaper = activeWallpaper,
             customWallpaperBitmap = customWallpaperBitmap,
+            dynamicGlowColor = dynamicGlowColor,
+            useDynamicGlow = useDynamicGlow,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -596,21 +622,28 @@ private fun TvLauncherRoot(
                     }
                 }
 
-                // Top-Right: EXACTLY 3 Clean Frosted-Glass Pills (Inputs, Wi-Fi, Settings)
+                // Top-Right: 3 Clean Frosted-Glass Pills (Inputs, Wi-Fi, Settings) — invert to crisp white on focus
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FrostedTopPill(
-                        icon = Icons.Filled.Input,
-                        label = "Inputs",
-                        onClick = { showInputsDialog = true },
-                        modifier = Modifier.testTag("tv_pill_inputs")
-                    )
+                    if (showInputsPill) {
+                        FrostedTopPill(
+                            icon = Icons.Filled.Input,
+                            label = "Inputs",
+                            isActive = showInputsDialog,
+                            onClick = {
+                                showSettingsDrawer = false
+                                showInputsDialog = !showInputsDialog
+                            },
+                            modifier = Modifier.testTag("tv_pill_inputs")
+                        )
+                    }
                     FrostedTopPill(
                         icon = Icons.Filled.Wifi,
                         label = wifiLabel,
                         onClick = {
+                            showInputsDialog = false
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             }
@@ -620,17 +653,14 @@ private fun TvLauncherRoot(
                     FrostedTopPill(
                         icon = Icons.Filled.Settings,
                         label = "Settings",
+                        isActive = showSettingsDrawer,
                         onClick = {
-                            val openSettings = {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }
-                            }
+                            showInputsDialog = false
                             if (config.kidsModeEnabled) {
                                 pinEntered = ""
-                                pinChallengeTarget = { openSettings() }
+                                pinChallengeTarget = { showSettingsDrawer = true }
                             } else {
-                                openSettings()
+                                showSettingsDrawer = true
                             }
                         },
                         modifier = Modifier.testTag("tv_pill_settings")
@@ -669,19 +699,24 @@ private fun TvLauncherRoot(
                         )
                     }
 
-                    // Translucent Dark 4-Card Full-Bleed Dock Bar
-                    CleanYourTvFourCardDock(
-                        apps = pinnedApps.take(4),
-                        lastFocusedPkg = lastFocusedPkg,
-                        onFocus = { lastFocusedPkg = it },
-                        onLaunch = ::launchWithPinGuard,
-                        onLongPress = { contextMenuApp = it }
-                    )
+                    // Translucent Dark 4-Card Full-Bleed Glass Dock Bar (when App Shortcuts Dock add-on is enabled)
+                    if (showDockAddOn) {
+                        CleanYourTvFourCardDock(
+                            apps = pinnedApps.take(4),
+                            lastFocusedPkg = lastFocusedPkg,
+                            onFocus = { lastFocusedPkg = it },
+                            onLaunch = ::launchWithPinGuard,
+                            onLongPress = { contextMenuApp = it }
+                        )
+                    }
 
                     // Matching 4-Column Scrollable Full-Bleed Grid Below Dock
-                    val lowerApps = remember(visibleApps, pinnedApps) {
-                        val dockSet = pinnedApps.take(4).map { it.packageName }.toSet()
-                        visibleApps.filterNot { it.packageName in dockSet }
+                    val lowerApps = remember(visibleApps, pinnedApps, showDockAddOn) {
+                        if (!showDockAddOn) visibleApps
+                        else {
+                            val dockSet = pinnedApps.take(4).map { it.packageName }.toSet()
+                            visibleApps.filterNot { it.packageName in dockSet }
+                        }
                     }
                     if (lowerApps.isNotEmpty()) {
                         CleanYourTvFourColumnGrid(
@@ -858,6 +893,70 @@ private fun TvLauncherRoot(
                 }
             }
         }
+
+        // Anchored Frosted-Glass Inputs Dropdown right beneath the top-right Inputs pill
+        if (showInputsDialog) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { showInputsDialog = false }
+            )
+        }
+        TvAnchoredInputsDropdown(
+            visible = showInputsDialog,
+            onSelectInput = { option ->
+                showInputsDialog = false
+                launchTvInputSource(context, option)
+            },
+            onDismiss = { showInputsDialog = false },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 68.dp, end = if (isTvDevice) 196.dp else 264.dp)
+        )
+
+        // Slide-Out Right-Side Glass Settings Drawer (Network, Sound, Picture, Personalize, Add-Ons, Apps, Accounts, Remotes, More)
+        TvSlideOutSettingsDrawer(
+            visible = showSettingsDrawer,
+            wifiLabel = wifiLabel,
+            config = config,
+            onSelectLook = { look ->
+                scope.launch {
+                    preferencesRepository.setLauncherLook(look.id, look.fallbackStyle, look.wallpaperId)
+                }
+            },
+            onToggleDynamicGlow = { enabled ->
+                scope.launch {
+                    preferencesRepository.setDynamicAppGlow(enabled)
+                }
+            },
+            onToggleAddon = { addonId, enabled ->
+                scope.launch {
+                    preferencesRepository.setAddonEnabled(addonId, enabled)
+                }
+            },
+            onLaunchScreensaver = { showAmbientScreensaver = true },
+            onDismiss = { showSettingsDrawer = false },
+            context = context
+        )
+
+        // CleanYourTV Drifting Ambient Clock Screensaver Overlay
+        AnimatedVisibility(
+            visible = showAmbientScreensaver,
+            enter = fadeIn(tween(380)),
+            exit = fadeOut(tween(260)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            BackHandler { showAmbientScreensaver = false }
+            TvAmbientClockScreensaver(
+                clockDigits = clockDigits,
+                clockAmPm = clockAmPm,
+                dateText = dateText,
+                glowColor = dynamicGlowColor,
+                shiftTick = pixelShiftTick,
+                onDismiss = { showAmbientScreensaver = false }
+            )
+        }
     }
 }
 
@@ -867,9 +966,11 @@ private fun CleanYourTvBackdrop(
     wallpaperId: String,
     activeWallpaper: com.example.ui.theme.WallpaperItem,
     customWallpaperBitmap: ImageBitmap?,
+    dynamicGlowColor: Color,
+    useDynamicGlow: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (look.isPureOled) {
+    if (look.isPureOled && !useDynamicGlow) {
         Box(modifier = modifier.background(Color.Black))
         return
     }
@@ -899,16 +1000,58 @@ private fun CleanYourTvBackdrop(
         return
     }
 
+    val isGlassDynamic = look.id == "glass_dynamic"
     val isCleanAurora = look.id == "aurora_look" || look.id == "apple_tv_hero"
     val isCleanClassic = look.id == "cinema_lounge"
     val isCleanGlass = look.id == "frosted_glass"
     val isCleanScenes = look.id == "scenery_vista"
+    val isNatureCalm = look.id == "nature_calm"
+    val isCartoonPop = look.id == "cartoon_pop_look"
+    val isDaylightGlass = look.id == "daylight_glass"
 
-    if (isCleanAurora || isCleanClassic || isCleanGlass || isCleanScenes) {
-        Canvas(modifier = modifier.background(Color(0xFF05070B))) {
+    if (isGlassDynamic || isCleanAurora || isCleanClassic || isCleanGlass || isCleanScenes || isNatureCalm || isCartoonPop || isDaylightGlass) {
+        val baseCanvasColor = if (isDaylightGlass) Color(0xFF1A2942) else Color(0xFF05070B)
+        Canvas(modifier = modifier.background(baseCanvasColor)) {
             val w = size.width
             val h = size.height
             when {
+                isGlassDynamic -> {
+                    // Signature Venom's Tech CleanYourTV Dynamic App-Color Radial Glow + Liquid Glass Veil
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                dynamicGlowColor.copy(alpha = 0.56f),
+                                dynamicGlowColor.copy(alpha = 0.24f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.44f, h * 0.12f),
+                            radius = maxOf(w, h) * 0.76f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                dynamicGlowColor.copy(alpha = 0.26f),
+                                Color(0xFF161D2F).copy(alpha = 0.20f),
+                                Color.Transparent
+                            ),
+                            center = Offset(w * 0.80f, h * 0.34f),
+                            radius = maxOf(w, h) * 0.58f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.05f),
+                                Color.Transparent,
+                                Color(0xFF04060A).copy(alpha = 0.94f)
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(w * 0.5f, h)
+                        )
+                    )
+                }
+
                 isCleanAurora -> {
                     // Luminous emerald-cyan upper glow + violet-indigo aurora veil into obsidian
                     drawRect(
@@ -933,6 +1076,15 @@ private fun CleanYourTvBackdrop(
                             radius = maxOf(w, h) * 0.62f
                         )
                     )
+                    if (useDynamicGlow) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(dynamicGlowColor.copy(alpha = 0.24f), Color.Transparent),
+                                center = Offset(w * 0.48f, h * 0.22f),
+                                radius = maxOf(w, h) * 0.55f
+                            )
+                        )
+                    }
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -947,16 +1099,92 @@ private fun CleanYourTvBackdrop(
                 }
 
                 isCleanClassic -> {
-                    // CleanYourTV Classic: deep crimson radial cinema spotlight fading into obsidian
+                    // OLED Cinema: deep crimson radial cinema spotlight fading into obsidian
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF9E1834).copy(alpha = 0.52f),
-                                Color(0xFF4A0C1B).copy(alpha = 0.34f),
-                                Color(0xFF070507)
+                                (if (useDynamicGlow) dynamicGlowColor else Color(0xFF9E1834)).copy(alpha = 0.48f),
+                                Color(0xFF3E0B18).copy(alpha = 0.28f),
+                                Color(0xFF050507)
                             ),
                             center = Offset(w * 0.44f, h * 0.16f),
                             radius = maxOf(w, h) * 0.76f
+                        )
+                    )
+                }
+
+                isNatureCalm -> {
+                    // Nature Calm: misty pine-emerald twilight valley with layered soft hills
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF0D2E28),
+                                Color(0xFF14493C),
+                                Color(0xFF0A211C),
+                                Color(0xFF040908)
+                            )
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF34D399).copy(alpha = 0.32f), Color.Transparent),
+                            center = Offset(w * 0.62f, h * 0.14f),
+                            radius = maxOf(w, h) * 0.65f
+                        )
+                    )
+                    val mistHill = Path().apply {
+                        moveTo(0f, h * 0.66f)
+                        lineTo(w * 0.32f, h * 0.46f)
+                        lineTo(w * 0.68f, h * 0.58f)
+                        lineTo(w, h * 0.42f)
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(mistHill, color = Color(0xFF061511).copy(alpha = 0.85f))
+                }
+
+                isCartoonPop -> {
+                    // Cartoon Pop: energetic violet-magenta + coral glass bubbles
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFF4D9D).copy(alpha = 0.48f), Color.Transparent),
+                            center = Offset(w * 0.25f, h * 0.16f),
+                            radius = maxOf(w, h) * 0.62f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF7C3AED).copy(alpha = 0.46f), Color.Transparent),
+                            center = Offset(w * 0.78f, h * 0.22f),
+                            radius = maxOf(w, h) * 0.66f
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color(0xFF0D081C).copy(alpha = 0.90f)),
+                            startY = h * 0.38f,
+                            endY = h
+                        )
+                    )
+                }
+
+                isDaylightGlass -> {
+                    // Daylight: luminous frosted arctic sky-blue mist for bright rooms
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF28538A),
+                                Color(0xFF1D3B63),
+                                Color(0xFF102038)
+                            )
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF7DD3FC).copy(alpha = 0.42f), Color.Transparent),
+                            center = Offset(w * 0.48f, h * 0.12f),
+                            radius = maxOf(w, h) * 0.72f
                         )
                     )
                 }
@@ -1034,6 +1262,17 @@ private fun CleanYourTvBackdrop(
             if (wallpaperId.isNotBlank()) {
                 WallpaperBackdrop(wallpaper = activeWallpaper, modifier = Modifier.fillMaxSize())
             }
+            if (useDynamicGlow) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(dynamicGlowColor.copy(alpha = 0.30f), Color.Transparent),
+                            center = Offset(size.width * 0.45f, size.height * 0.14f),
+                            radius = maxOf(size.width, size.height) * 0.68f
+                        )
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1052,13 +1291,83 @@ private fun CleanYourTvBackdrop(
 }
 
 @Composable
+private fun TvAmbientClockScreensaver(
+    clockDigits: String,
+    clockAmPm: String,
+    dateText: String,
+    glowColor: Color,
+    shiftTick: Int,
+    onDismiss: () -> Unit
+) {
+    val driftX = ((shiftTick % 3) - 1) * 28
+    val driftY = ((shiftTick % 2) * 24) - 12
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF030508))
+            .focusable()
+            .clickable(onClick = onDismiss)
+            .testTag("tv_ambient_screensaver"),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = 0.32f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.46f),
+                    radius = maxOf(size.width, size.height) * 0.62f
+                )
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.offset(x = driftX.dp, y = driftY.dp)
+        ) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = clockDigits,
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 86.sp,
+                    fontWeight = FontWeight.Thin,
+                    letterSpacing = (-2.0).sp
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = clockAmPm,
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = dateText,
+                color = Color.White.copy(alpha = 0.55f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 3.sp
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = "Press Back or OK to wake Home",
+                color = Color.White.copy(alpha = 0.35f),
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun FrostedTopPill(
     icon: ImageVector,
     label: String,
+    isActive: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val highlighted = isFocused || isActive
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.08f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -1066,11 +1375,12 @@ private fun FrostedTopPill(
     )
     Surface(
         shape = RoundedCornerShape(50),
-        color = if (isFocused) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.11f),
+        color = if (highlighted) Color.White else Color.White.copy(alpha = 0.11f),
         border = BorderStroke(
-            width = if (isFocused) 1.8.dp else 1.dp,
-            color = if (isFocused) Color.White else Color.White.copy(alpha = 0.20f)
+            width = if (highlighted) 1.6.dp else 1.dp,
+            color = if (highlighted) Color.White else Color.White.copy(alpha = 0.22f)
         ),
+        shadowElevation = if (highlighted) 12.dp else 0.dp,
         modifier = modifier
             .scale(scale)
             .clip(RoundedCornerShape(50))
@@ -1086,14 +1396,14 @@ private fun FrostedTopPill(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color.White.copy(alpha = 0.92f),
+                tint = if (highlighted) Color(0xFF0A0D12) else Color.White.copy(alpha = 0.92f),
                 modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
-                color = Color.White.copy(alpha = 0.92f),
+                color = if (highlighted) Color(0xFF0A0D12) else Color.White.copy(alpha = 0.92f),
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1238,6 +1548,10 @@ private fun CleanTvAppCard(
         brandPosterStyleFor(app.packageName, app.label)
     }
 
+    val cardGlow = remember(app.packageName, app.label) {
+        dynamicGlowColorForApp(app.packageName, app.label)
+    }
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1249,10 +1563,10 @@ private fun CleanTvAppCard(
                 .aspectRatio(16f / 9f)
                 .scale(scale)
                 .shadow(
-                    elevation = if (isFocused) 16.dp else 4.dp,
+                    elevation = if (isFocused) 20.dp else 4.dp,
                     shape = RoundedCornerShape(16.dp),
-                    ambientColor = Color.Black,
-                    spotColor = Color.White.copy(alpha = 0.25f)
+                    ambientColor = if (isFocused) cardGlow else Color.Black,
+                    spotColor = if (isFocused) cardGlow.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.20f)
                 )
                 .clip(RoundedCornerShape(16.dp))
                 .background(Brush.linearGradient(listOf(posterStyle.startColor, posterStyle.endColor)))
@@ -1323,6 +1637,23 @@ private fun CleanTvAppCard(
                         )
                     }
                 }
+            }
+            // Liquid frosted-glass diagonal sheen highlight on focused tile
+            if (isFocused) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.05f),
+                                    Color.Transparent,
+                                    cardGlow.copy(alpha = 0.14f)
+                                )
+                            )
+                        )
+                )
             }
         }
 

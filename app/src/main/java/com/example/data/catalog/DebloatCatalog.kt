@@ -80,6 +80,20 @@ object DebloatCatalog {
         return PROTECTED_KEYWORDS.any { normalized.contains(it) }
     }
 
+    /**
+     * Checks whether a package is a core Android OS / OEM system component that must NEVER be
+     * uninstalled even during a signature-conflict reinstall. Excludes our own user-installed
+     * companion launcher (`com.aistudio.mytv.kzvqmx`) so it can safely be uninstalled & reinstalled
+     * when its signing key changes across builds.
+     */
+    fun isCoreOsPackage(packageName: String): Boolean {
+        val normalized = packageName.trim().lowercase()
+        if (normalized.isBlank()) return true
+        if (normalized == "com.aistudio.mytv.kzvqmx") return false
+        if (normalized in PROTECTED_EXACT_PACKAGES) return true
+        return PROTECTED_KEYWORDS.any { normalized.contains(it) }
+    }
+
     fun isWifiSetupTrap(packageName: String): Boolean {
         return packageName.trim().lowercase() in WIFI_SETUP_TRAP_PACKAGES
     }

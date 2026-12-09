@@ -244,6 +244,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
         onRefreshPreview = viewModel::refreshLiveMirrorNow,
         onConfirmSignatureReinstall = viewModel::confirmSignatureConflictReinstall,
         onDismissSignatureConflict = viewModel::dismissSignatureConflict,
+        onRetryWithAutoFix = viewModel::retryAllCleanWithAutoFix,
+        onVerifyAfterReboot = viewModel::verifyAfterTvReboot,
         onDismiss = viewModel::dismissAllCleanDialog
     )
 
@@ -568,7 +570,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onToggleBatchApp = viewModel::toggleBatchAppSelection,
                                             onClearBatchSelection = viewModel::clearBatchSelection,
                                             onBatchUninstallSelected = viewModel::batchUninstallSelectedApps,
-                                            onExtractApkToUri = viewModel::extractTvApkToUri
+                                            onExtractApkToUri = viewModel::extractTvApkToUri,
+                                            onToggleDynamicAppGlow = viewModel::setDynamicAppGlow,
+                                            onToggleAddon = viewModel::toggleAddon,
+                                            onRunAddonQuickAction = viewModel::runAddonQuickAction
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}

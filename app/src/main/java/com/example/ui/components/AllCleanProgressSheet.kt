@@ -86,6 +86,8 @@ fun AllCleanProgressDialog(
     onRefreshPreview: () -> Unit,
     onConfirmSignatureReinstall: () -> Unit = {},
     onDismissSignatureConflict: () -> Unit = {},
+    onRetryWithAutoFix: () -> Unit = {},
+    onVerifyAfterReboot: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!state.isVisible) return
@@ -419,16 +421,16 @@ fun AllCleanProgressDialog(
                                         containerColor = Color(0xFFE7C77E),
                                         contentColor = Color(0xFF07080B)
                                     ),
-                                    modifier = Modifier.weight(1f).testTag("all_clean_confirm_sig_reinstall_btn")
+                                    modifier = Modifier.weight(1.25f).testTag("all_clean_confirm_sig_reinstall_btn")
                                 ) {
-                                    Text("Uninstall & Reinstall", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                    Text("Uninstall & Reinstall", fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(
                                     onClick = onDismissSignatureConflict,
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                                    modifier = Modifier.weight(1f).testTag("all_clean_dismiss_sig_conflict_btn")
+                                    modifier = Modifier.weight(0.75f).testTag("all_clean_dismiss_sig_conflict_btn")
                                 ) {
-                                    Text("Keep TV Unchanged", color = Color(0xFFD8DEE9), maxLines = 1)
+                                    Text("Cancel", color = Color(0xFFD8DEE9), maxLines = 1)
                                 }
                             }
                         }
@@ -744,17 +746,61 @@ fun AllCleanProgressDialog(
                                 fontWeight = FontWeight.Medium
                             )
                         }
-                    } else {
-                        Button(
-                            onClick = onDismiss,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFE7C77E),
-                                contentColor = Color(0xFF07080B)
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("all_clean_done_btn")
+                    } else if (state.failedReason != null && state.signatureConflictPackage == null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Done", fontWeight = FontWeight.ExtraBold)
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(0.7f).height(48.dp).testTag("all_clean_done_btn")
+                            ) {
+                                Text("Close", color = Color(0xFFD8DEE9), fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = onRetryWithAutoFix,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFE7C77E),
+                                    contentColor = Color(0xFF07080B)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1.3f).height(48.dp).testTag("all_clean_autofix_retry_btn")
+                            ) {
+                                Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Auto-Fix & Retry", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (state.isComplete && state.failedReason == null) {
+                                OutlinedButton(
+                                    onClick = onVerifyAfterReboot,
+                                    border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.weight(1.1f).height(48.dp).testTag("all_clean_verify_reboot_btn")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Reboot Check", color = Color(0xFFE7C77E), fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
+                            Button(
+                                onClick = onDismiss,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFE7C77E),
+                                    contentColor = Color(0xFF07080B)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("all_clean_done_btn")
+                            ) {
+                                Text("Done", fontWeight = FontWeight.ExtraBold)
+                            }
                         }
                     }
                 }

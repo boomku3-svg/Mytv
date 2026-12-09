@@ -52,6 +52,8 @@ data class PmInstallEvaluation(
     val succeeded: Boolean,
     val isSignatureConflict: Boolean,
     val isInsufficientStorage: Boolean,
+    val isTestOnlyOrDowngrade: Boolean = false,
+    val isVerificationBlocked: Boolean = false,
     val isRetryableError: Boolean,
     val summaryReason: String,
     val rawDiagnostics: String
@@ -84,6 +86,12 @@ object PmInstallParser {
             combined.contains("INSTALL_FAILED_SHARED_USER_INCOMPATIBLE", ignoreCase = true) ||
             combined.contains("signatures do not match", ignoreCase = true)
         val isStorage = combined.contains("INSUFFICIENT_STORAGE", ignoreCase = true)
+        val isTestOrDowngrade = combined.contains("INSTALL_FAILED_TEST_ONLY", ignoreCase = true) ||
+            combined.contains("INSTALL_FAILED_VERSION_DOWNGRADE", ignoreCase = true)
+        val isVerificationBlocked = combined.contains("INSTALL_FAILED_USER_RESTRICTED", ignoreCase = true) ||
+            combined.contains("INSTALL_FAILED_VERIFICATION_FAILURE", ignoreCase = true) ||
+            combined.contains("INSTALL_FAILED_VERIFICATION_TIMEOUT", ignoreCase = true) ||
+            combined.contains("INSTALL_CANCELED_BY_USER", ignoreCase = true)
         val isRetryable = res.exitCode == -1 ||
             combined.contains("session", ignoreCase = true) ||
             combined.contains("lock", ignoreCase = true) ||
@@ -91,6 +99,9 @@ object PmInstallParser {
             combined.contains("broken pipe", ignoreCase = true) ||
             combined.contains("No such file", ignoreCase = true) ||
             combined.contains("cannot open", ignoreCase = true) ||
+            combined.contains("Permission denied", ignoreCase = true) ||
+            combined.contains("INSTALL_FAILED_INVALID_APK", ignoreCase = true) ||
+            combined.contains("INSTALL_PARSE_FAILED", ignoreCase = true) ||
             combined.contains("stream ended without exit code", ignoreCase = true)
 
         val succeeded = res.exitCode == 0 && hasSuccessToken && !hasFailureToken
@@ -98,6 +109,8 @@ object PmInstallParser {
             succeeded -> "Success"
             isSignature -> "Signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE)"
             isStorage -> "TV storage full (INSTALL_FAILED_INSUFFICIENT_STORAGE)"
+            isTestOrDowngrade -> "APK version downgrade / test-only flag rejected"
+            isVerificationBlocked -> "TV ADB install verifier blocked installation"
             res.exitCode != 0 -> "pm install failed (exit ${res.exitCode}): ${combined.ifBlank { res.errorMessage ?: "non-zero exit" }.take(220)}"
             hasFailureToken -> "pm install reported failure: ${combined.take(220)}"
             else -> "pm install exited 0 without 'Success' output (${rawDiag.take(220)})"
@@ -106,6 +119,8 @@ object PmInstallParser {
             succeeded = succeeded,
             isSignatureConflict = isSignature,
             isInsufficientStorage = isStorage,
+            isTestOnlyOrDowngrade = isTestOrDowngrade,
+            isVerificationBlocked = isVerificationBlocked,
             isRetryableError = isRetryable,
             summaryReason = reason,
             rawDiagnostics = rawDiag
@@ -578,12 +593,16 @@ class GitHubLauncherInstaller(
             return false
         }
 
-        suspend fun pushAndRunInstall(attemptLabel: String): Pair<Boolean, PmInstallEvaluation> {
+        suspend fun pushAndRunInstall(
+            attemptLabel: String,
+            extraFlags: String = "-r -d",
+            useStreamedStdin: Boolean = false
+        ): Pair<Boolean, PmInstallEvaluation> {
             // Pre-clean stale temp APK files before pushing
             adbClient.shellWithExitCode("rm -f $REMOTE_TEMP_LAUNCHER_APK /data/local/tmp/cleanyourtv_split_*.apk")
 
             if (allApkFiles.size == 1) {
-                // Single signed APK push + `pm install -r -d`
+                // Single signed APK push + `pm install`
                 val singleFile = allApkFiles.first()
                 onProgress("Pushing ${acquired.displayLabel} (${singleFile.length() / 1024} KB)...", 0.14f)
                 val pushRes = FileInputStream(singleFile).use { stream ->
@@ -615,13 +634,18 @@ class GitHubLauncherInstaller(
                 onLog("verify temp apk", statRes.formatRawDiagnostics(), !statRes.success, statRes.exitCode)
 
                 onProgress("Installing $targetPkg on Android TV...", 0.54f)
+                val installCmd = if (useStreamedStdin) {
+                    "cat $REMOTE_TEMP_LAUNCHER_APK | pm install $extraFlags -S ${singleFile.length()}"
+                } else {
+                    "pm install $extraFlags $REMOTE_TEMP_LAUNCHER_APK"
+                }
                 val installRes = adbClient.shellWithExitCode(
-                    command = "pm install -r -d $REMOTE_TEMP_LAUNCHER_APK",
+                    command = installCmd,
                     timeoutMs = 95_000
                 )
                 val eval = PmInstallParser.evaluate(installRes)
                 onLog(
-                    "pm install -r -d ($attemptLabel)",
+                    if (useStreamedStdin) "Auto-Fix stdin pm install ($attemptLabel)" else "pm install $extraFlags ($attemptLabel)",
                     eval.rawDiagnostics,
                     !eval.succeeded,
                     installRes.exitCode
@@ -692,22 +716,96 @@ class GitHubLauncherInstaller(
             }
         }
 
+        suspend fun safelyUninstallConflictingTarget(reasonLabel: String): Boolean {
+            // Strictly block uninstalling core Android OS packages, while ALLOWING our own
+            // user-installed companion launcher (`com.aistudio.mytv.kzvqmx`) and 3rd-party launchers!
+            if (DebloatCatalog.isCoreOsPackage(targetPkg)) {
+                val guardMsg = "Refused to uninstall core Android OS package $targetPkg."
+                onLog("Anti-Brick Shield", guardMsg, true, 1)
+                return false
+            }
+            // Safety pre-check: ensure a stock TV launcher is enabled before uninstalling an existing launcher
+            val installedPkgs = adbClient.shellWithExitCode("pm list packages").output
+                .lineSequence()
+                .map { it.trim().removePrefix("package:") }
+                .filter { it.isNotBlank() }
+                .toSet()
+            val stockCandidate = DebloatCatalog.STOCK_LAUNCHER_PACKAGES
+                .firstOrNull { it in installedPkgs && !it.equals(targetPkg, ignoreCase = true) }
+            if (!stockCandidate.isNullOrBlank()) {
+                adbClient.shellWithExitCode("pm enable --user 0 $stockCandidate")
+            }
+            onLog("Auto-Fix Uninstall", "$reasonLabel — removing conflicting $targetPkg (Restore Point saved)...", false, null)
+            var unRes = adbClient.shellWithExitCode("pm uninstall $targetPkg", timeoutMs = 30_000)
+            onLog("pm uninstall $targetPkg", unRes.formatRawDiagnostics(), !unRes.success, unRes.exitCode)
+            val unOk = unRes.exitCode == 0 && unRes.output.contains("Success", ignoreCase = true)
+            if (!unOk) {
+                unRes = adbClient.shellWithExitCode("pm uninstall --user 0 $targetPkg", timeoutMs = 30_000)
+                onLog("Auto-Fix pm uninstall --user 0 $targetPkg", unRes.formatRawDiagnostics(), !unRes.success, unRes.exitCode)
+            }
+            return true
+        }
+
         try {
-            // 1 & 2. Push APK & run `pm install -r -d` with automatic error recovery!
+            // 1 & 2. Push APK & run `pm install -r -d` with comprehensive Install Error Auto-Fix!
             var (installSucceeded, eval) = pushAndRunInstall("attempt 1")
 
-            // Auto-Fix A: Low storage -> trim caches and retry once
+            // Auto-Fix A: Low storage -> trim caches, clean temp APKs, and retry once
             if (!installSucceeded && eval.isInsufficientStorage) {
                 onLog("Auto-Fix Storage", "INSUFFICIENT_STORAGE detected — trimming TV caches & retrying install...", false, null)
                 adbClient.shellWithExitCode("pm trim-caches 999G", timeoutMs = 30_000)
-                val retry = pushAndRunInstall("storage-retry")
+                adbClient.shellWithExitCode("rm -f /data/local/tmp/*.apk")
+                val retry = pushAndRunInstall("storage-retry", "-r -d -t")
                 installSucceeded = retry.first
                 eval = retry.second
             }
 
-            // Auto-Fix B: Signature conflict (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)
+            // Auto-Fix B: Verification / ADB install restriction -> disable ADB verifier & retry with -r -d -t
+            if (!installSucceeded && eval.isVerificationBlocked) {
+                onLog("Auto-Fix Verifier", "TV ADB install verifier blocked install — relaxing ADB verifier settings & retrying...", false, null)
+                adbClient.shellWithExitCode("settings put global verifier_verify_adb_installs 0")
+                adbClient.shellWithExitCode("settings put global package_verifier_enable 0")
+                val retry = pushAndRunInstall("verifier-retry", "-r -d -t")
+                installSucceeded = retry.first
+                eval = retry.second
+            }
+
+            // Auto-Fix C: Test-Only or Version Downgrade -> retry with `-r -d -t`, and if built-in companion still fails, clean reinstall
+            if (!installSucceeded && eval.isTestOnlyOrDowngrade) {
+                onLog("Auto-Fix Downgrade/TestOnly", "Retrying with `pm install -r -d -t`...", false, null)
+                var retry = pushAndRunInstall("test-downgrade-retry", "-r -d -t")
+                installSucceeded = retry.first
+                eval = retry.second
+                if (!installSucceeded && isBuiltIn) {
+                    if (safelyUninstallConflictingTarget("Version downgrade on My TV companion")) {
+                        retry = pushAndRunInstall("companion-clean-reinstall", "-r -d -t")
+                        installSucceeded = retry.first
+                        eval = retry.second
+                    }
+                }
+            }
+
+            // Auto-Fix D: Signature conflict (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)
             if (!installSucceeded && eval.isSignatureConflict) {
-                if (!allowUninstallOnSignatureConflict) {
+                if (isBuiltIn || allowUninstallOnSignatureConflict) {
+                    val reason = if (isBuiltIn) {
+                        "Detected older/different signing key on built-in My TV companion ($targetPkg) — auto-fixing with safe clean reinstall"
+                    } else {
+                        "User confirmed safe reinstall for conflicting launcher $targetPkg"
+                    }
+                    val allowed = safelyUninstallConflictingTarget(reason)
+                    if (!allowed) {
+                        val guardMsg = "Refused to uninstall core Android OS package $targetPkg."
+                        return@withContext LauncherInstallPipelineResult(
+                            success = false, packageName = targetPkg, resolvedComponent = null, sourceKind = acquired.sourceKind,
+                            verifiedInstalled = false, verifiedForeground = false, foregroundActivityAfterLaunch = "",
+                            stockLauncherDisabled = null, detectedStockLauncher = null, message = guardMsg, exitCode = 1
+                        )
+                    }
+                    val retry = pushAndRunInstall("signature-reinstall", "-r -d -t")
+                    installSucceeded = retry.first
+                    eval = retry.second
+                } else {
                     onLog(
                         "Signature Conflict",
                         "Existing $targetPkg has a different signing key (${eval.rawDiagnostics}). Awaiting explicit user confirmation before uninstalling target launcher only.",
@@ -729,36 +827,25 @@ class GitHubLauncherInstaller(
                         signatureConflict = true,
                         signatureConflictDetail = eval.rawDiagnostics
                     )
-                } else {
-                    // User explicitly confirmed uninstall-and-reinstall for THIS target launcher package only!
-                    if (DebloatCatalog.isProtectedPackage(targetPkg)) {
-                        val guardMsg = "Refused to uninstall protected OS package $targetPkg."
-                        onLog("Anti-Brick Shield", guardMsg, true, 1)
-                        return@withContext LauncherInstallPipelineResult(
-                            success = false, packageName = targetPkg, resolvedComponent = null, sourceKind = acquired.sourceKind,
-                            verifiedInstalled = false, verifiedForeground = false, foregroundActivityAfterLaunch = "",
-                            stockLauncherDisabled = null, detectedStockLauncher = null, message = guardMsg, exitCode = 1
-                        )
-                    }
-                    onLog("Auto-Fix Signature", "User confirmed safe reinstall — running `pm uninstall $targetPkg` (restore point saved)...", false, null)
-                    val unRes = adbClient.shellWithExitCode("pm uninstall $targetPkg", timeoutMs = 30_000)
-                    onLog("pm uninstall $targetPkg", unRes.formatRawDiagnostics(), !unRes.success, unRes.exitCode)
-                    val retry = pushAndRunInstall("signature-reinstall")
-                    installSucceeded = retry.first
-                    eval = retry.second
                 }
             }
 
-            // Auto-Fix C: Stale temp file / session lock / dropped ADB stream -> clean `/data/local/tmp/*.apk`, verify ADB state, retry once!
-            if (!installSucceeded && !eval.isSignatureConflict && eval.isRetryableError) {
-                onLog("Auto-Fix Install Retry", "Install error detected (${eval.summaryReason}) — cleaning /data/local/tmp/*.apk, verifying ADB state & retrying once...", false, null)
+            // Auto-Fix E: Stale temp file / session lock / SELinux / dropped ADB stream -> clean `/data/local/tmp/*.apk`, reconnect ADB, retry standard + streamed stdin install!
+            if (!installSucceeded && !eval.isSignatureConflict) {
+                onLog("Auto-Fix Install Retry", "Install error detected (${eval.summaryReason}) — cleaning /data/local/tmp/*.apk, verifying ADB state & retrying...", false, null)
                 val alive = verifyAdbAliveOrReconnect()
                 if (alive) {
                     val cleanAll = adbClient.shellWithExitCode("rm -f /data/local/tmp/*.apk")
                     onLog("Auto-Fix Cleanup", "Cleaned /data/local/tmp/*.apk (${cleanAll.formatRawDiagnostics()})", false, cleanAll.exitCode)
-                    val retry = pushAndRunInstall("auto-fix retry")
+                    var retry = pushAndRunInstall("auto-fix retry", "-r -d -t", useStreamedStdin = false)
                     installSucceeded = retry.first
                     eval = retry.second
+                    if (!installSucceeded && allApkFiles.size == 1 && !eval.isSignatureConflict) {
+                        onLog("Auto-Fix Streamed Install", "Direct path pm install failed — retrying via streamed stdin (`cat ... | pm install -r -d -t -S`)...", false, null)
+                        retry = pushAndRunInstall("auto-fix stdin", "-r -d -t", useStreamedStdin = true)
+                        installSucceeded = retry.first
+                        eval = retry.second
+                    }
                 }
             }
 

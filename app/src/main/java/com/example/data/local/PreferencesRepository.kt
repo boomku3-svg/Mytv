@@ -5,9 +5,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.addons.AddonRegistry
 import com.example.data.model.BootTarget
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
@@ -57,15 +59,24 @@ class PreferencesRepository(private val context: Context) {
         val GITHUB_REPO_URL = stringPreferencesKey("github_repo_url")
         val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
         val CUSTOM_GEMINI_ENDPOINT = stringPreferencesKey("custom_gemini_endpoint")
+        val DYNAMIC_APP_GLOW = booleanPreferencesKey("dynamic_app_glow_enabled")
+        val GLASS_INTENSITY = floatPreferencesKey("glass_intensity")
+        val ENABLED_ADDON_IDS = stringPreferencesKey("enabled_addon_ids_csv")
     }
 
     val configFlow: Flow<ThemeAndLauncherConfig> = context.myTvDataStore.data.map { prefs ->
+        val savedAddonsRaw = prefs[Keys.ENABLED_ADDON_IDS]
+        val enabledAddons = if (savedAddonsRaw == null) {
+            AddonRegistry.DEFAULT_ENABLED_IDS
+        } else {
+            decodeCsv(savedAddonsRaw).toSet()
+        }
         ThemeAndLauncherConfig(
             themeId = prefs[Keys.THEME_ID] ?: "obsidian_gold",
             surfaceMode = SurfaceMode.fromId(prefs[Keys.SURFACE_MODE] ?: SurfaceMode.OLED_MIDNIGHT.id),
             cartoonUiEnabled = prefs[Keys.CARTOON_UI] ?: false,
             tvLauncherStyle = TvLauncherStyle.fromId(prefs[Keys.TV_LAYOUT] ?: TvLauncherStyle.APPLE_TV_HERO.id),
-            launcherLookId = prefs[Keys.LAUNCHER_LOOK_ID] ?: "aurora_look",
+            launcherLookId = prefs[Keys.LAUNCHER_LOOK_ID] ?: "glass_dynamic",
             appLanguage = prefs[Keys.APP_LANGUAGE] ?: "en",
             wallpaperId = prefs[Keys.WALLPAPER_ID] ?: "aurora_horizon",
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH] ?: "",
@@ -79,6 +90,9 @@ class PreferencesRepository(private val context: Context) {
             showWeatherOnTv = prefs[Keys.SHOW_WEATHER_ON_TV] ?: true,
             showRamOnTv = prefs[Keys.SHOW_RAM_ON_TV] ?: false,
             showHdmiStripOnTv = prefs[Keys.SHOW_HDMI_STRIP_ON_TV] ?: false,
+            dynamicAppGlowEnabled = prefs[Keys.DYNAMIC_APP_GLOW] ?: true,
+            glassIntensity = (prefs[Keys.GLASS_INTENSITY] ?: 0.85f).coerceIn(0.3f, 1.0f),
+            enabledAddonIds = enabledAddons,
             photoAlbumCount = prefs[Keys.PHOTO_ALBUM_COUNT] ?: 0,
             bootTarget = BootTarget.fromId(prefs[Keys.BOOT_TARGET] ?: BootTarget.MY_TV_HOME.id),
             autoConnectEnabled = prefs[Keys.AUTO_CONNECT] ?: true,
@@ -146,6 +160,27 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.CUSTOM_GEMINI_API_KEY] = apiKey.trim()
             it[Keys.CUSTOM_GEMINI_ENDPOINT] = endpoint.trim()
         }
+    }
+
+    suspend fun setDynamicAppGlow(enabled: Boolean) {
+        context.myTvDataStore.edit { it[Keys.DYNAMIC_APP_GLOW] = enabled }
+    }
+
+    suspend fun setGlassIntensity(intensity: Float) {
+        context.myTvDataStore.edit { it[Keys.GLASS_INTENSITY] = intensity.coerceIn(0.3f, 1.0f) }
+    }
+
+    suspend fun setAddonEnabled(addonId: String, enabled: Boolean) {
+        context.myTvDataStore.edit { prefs ->
+            val current = prefs[Keys.ENABLED_ADDON_IDS]?.let { decodeCsv(it).toMutableSet() }
+                ?: AddonRegistry.DEFAULT_ENABLED_IDS.toMutableSet()
+            if (enabled) current.add(addonId) else current.remove(addonId)
+            prefs[Keys.ENABLED_ADDON_IDS] = current.joinToString(",")
+        }
+    }
+
+    suspend fun setEnabledAddons(ids: Set<String>) {
+        context.myTvDataStore.edit { it[Keys.ENABLED_ADDON_IDS] = ids.joinToString(",") }
     }
 
     suspend fun setTvInfoWidgets(
@@ -262,6 +297,9 @@ class PreferencesRepository(private val context: Context) {
             put("showWeatherOnTv", config.showWeatherOnTv)
             put("showRamOnTv", config.showRamOnTv)
             put("showHdmiStripOnTv", config.showHdmiStripOnTv)
+            put("dynamicAppGlowEnabled", config.dynamicAppGlowEnabled)
+            put("glassIntensity", config.glassIntensity.toDouble())
+            put("enabledAddonIds", JSONArray(config.enabledAddonIds.toList()))
             put("photoAlbumCount", config.photoAlbumCount)
             put("bootTarget", config.bootTarget.id)
             put("oledPixelShiftEnabled", config.oledPixelShiftEnabled)
@@ -306,6 +344,12 @@ class PreferencesRepository(private val context: Context) {
                 if (json.has("showWeatherOnTv")) prefs[Keys.SHOW_WEATHER_ON_TV] = json.getBoolean("showWeatherOnTv")
                 if (json.has("showRamOnTv")) prefs[Keys.SHOW_RAM_ON_TV] = json.getBoolean("showRamOnTv")
                 if (json.has("showHdmiStripOnTv")) prefs[Keys.SHOW_HDMI_STRIP_ON_TV] = json.getBoolean("showHdmiStripOnTv")
+                if (json.has("dynamicAppGlowEnabled")) prefs[Keys.DYNAMIC_APP_GLOW] = json.getBoolean("dynamicAppGlowEnabled")
+                if (json.has("glassIntensity")) prefs[Keys.GLASS_INTENSITY] = json.getDouble("glassIntensity").toFloat().coerceIn(0.3f, 1.0f)
+                if (json.has("enabledAddonIds")) {
+                    val arr = json.getJSONArray("enabledAddonIds")
+                    prefs[Keys.ENABLED_ADDON_IDS] = List(arr.length()) { arr.getString(it) }.joinToString(",")
+                }
                 if (json.has("photoAlbumCount")) prefs[Keys.PHOTO_ALBUM_COUNT] = json.getInt("photoAlbumCount")
                 if (json.has("bootTarget")) prefs[Keys.BOOT_TARGET] = json.getString("bootTarget")
                 if (json.has("oledPixelShiftEnabled")) prefs[Keys.OLED_PIXEL_SHIFT] = json.getBoolean("oledPixelShiftEnabled")

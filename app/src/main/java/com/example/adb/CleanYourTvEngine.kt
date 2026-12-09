@@ -348,12 +348,13 @@ class CleanYourTvEngine(
         pushTvProgressOverlay("Installing clean launcher on TV...", 28, restorePointReady = true)
         markStep(2, AllCleanStepStatus.RUNNING, "Pushing to ${GitHubLauncherInstaller.REMOTE_TEMP_LAUNCHER_APK}...")
 
-        val cleanHomeLookId = if (parsedRepo.preferAppleTvCleanHome) "aurora_look" else config.launcherLookId.ifBlank { "aurora_look" }
+        val cleanHomeLookId = if (parsedRepo.preferAppleTvCleanHome) "glass_dynamic" else config.launcherLookId.ifBlank { "glass_dynamic" }
         val cleanHomeLook = LauncherLookCatalog.byId(cleanHomeLookId)
         val repoHomeConfig = config.copy(
             launcherLookId = cleanHomeLook.id,
             tvLauncherStyle = cleanHomeLook.fallbackStyle,
             wallpaperId = cleanHomeLook.wallpaperId,
+            dynamicAppGlowEnabled = true,
             dockCount = 4,
             showClockOnTv = true,
             showRamOnTv = false,
