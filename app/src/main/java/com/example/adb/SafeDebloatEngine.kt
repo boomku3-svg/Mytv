@@ -572,16 +572,19 @@ class SafeDebloatEngine(
         }
         if (targetStock != null) {
             val enableRes = adbClient.shell("pm enable $targetStock")
-            onLog("Restore Stock Launcher (pm enable)", "$targetStock → ${enableRes.output.ifBlank { "OK" }}", !enableRes.success)
+            onLog("Restore TV Home (pm enable)", "$targetStock → ${enableRes.output.ifBlank { "OK" }}", !enableRes.success)
             val resolveRes = adbClient.shell("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME $targetStock")
             val comp = resolveRes.output.lineSequence().map { it.trim() }.lastOrNull { it.contains("/") }
             if (comp != null) {
+                adbClient.shell("cmd package set-home-activity --user 0 $comp")
                 adbClient.shell("cmd package set-home-activity $comp")
+                adbClient.shell("cmd role add-role-holder --user 0 android.app.role.HOME $targetStock")
                 adbClient.shell("am start -n $comp")
             } else {
+                adbClient.shell("cmd role add-role-holder --user 0 android.app.role.HOME $targetStock")
                 adbClient.shell("monkey -p $targetStock 1")
             }
-            onLog("Restore Stock Launcher", "Restored stock TV home ($targetStock)", false)
+            onLog("Restore TV Home", "Restored previous TV home ($targetStock)", false)
             true
         } else {
             adbClient.shell("input keyevent 3")

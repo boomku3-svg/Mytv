@@ -49,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -486,21 +487,45 @@ fun AllCleanProgressDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
                                     Icon(Icons.Filled.Shield, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(18.dp))
                                     Text(
                                         "Look at your TV screen",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "Auto-undo in ${state.watchdogSecondsRemaining}s",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFE7C77E),
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto-undo in ${state.watchdogSecondsRemaining}s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFE7C77E),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = onRefreshPreview,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("all_clean_refresh_preview_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Refresh,
+                                            contentDescription = "Refresh TV Preview",
+                                            tint = Color(0xFFE7C77E),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                             if (previewBitmap != null) {
                                 Box(
@@ -516,12 +541,6 @@ fun AllCleanProgressDialog(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                    IconButton(
-                                        onClick = onRefreshPreview,
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                                    ) {
-                                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh TV Preview", tint = Color.White)
-                                    }
                                 }
                             } else {
                                 TextButton(onClick = onRefreshPreview) {

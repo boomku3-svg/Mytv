@@ -489,7 +489,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSetDisplayDpi = viewModel::setDisplayDpi,
                                             onSetOverscan = viewModel::setOverscan,
                                             onSetSleepTimer = viewModel::setSleepTimer,
-                                            onSetBgProcessLimit = viewModel::setBackgroundProcessLimit
+                                            onSetBgProcessLimit = viewModel::setBackgroundProcessLimit,
+                                            onAutoDetectBrand = viewModel::autoDetectBrandNow,
+                                            onRunDnsBenchmark = viewModel::runTvDnsBenchmark,
+                                            onAnalyzeTopStorage = viewModel::analyzeTopStorageApps
                                         )
                                     }
                                     composable(ROUTE_THEMES) {
@@ -525,7 +528,10 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSetKidsMode = viewModel::setKidsMode,
                                             onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
                                             onSyncConfigNow = viewModel::syncThemeConfigNow,
-                                            onPreviewTvLauncher = ::launchTvMode
+                                            onPreviewTvLauncher = ::launchTvMode,
+                                            onPullTwoWaySync = viewModel::pullTvHomeStateTwoWaySync,
+                                            onSideloadApkFromUrl = viewModel::sideloadApkFromUrl,
+                                            onSetBootAutoStartPkg = viewModel::setBootAutoStartApp
                                         )
                                     }
                                     composable(ROUTE_REMOTE) {
@@ -545,7 +551,12 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSendWakeOnLan = viewModel::sendWakeOnLan,
                                             onLaunchTvApp = viewModel::launchTvApp,
                                             onPickTv = { navigateToTab(ROUTE_DASHBOARD) },
-                                            appRenames = themeConfig.appRenames
+                                            appRenames = themeConfig.appRenames,
+                                            onRunMacro = viewModel::runMacro,
+                                            onCastUrlToTv = viewModel::castUrlToTv,
+                                            onRecordTvClip = viewModel::recordTvScreen10sClip,
+                                            onSendTvAlertToast = viewModel::sendFloatingGlassToastToTv,
+                                            onSwitchHardwareInput = viewModel::switchHardwareTvInput
                                         )
                                     }
                                     composable(ROUTE_TOOLS) {
@@ -573,7 +584,27 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onExtractApkToUri = viewModel::extractTvApkToUri,
                                             onToggleDynamicAppGlow = viewModel::setDynamicAppGlow,
                                             onToggleAddon = viewModel::toggleAddon,
-                                            onRunAddonQuickAction = viewModel::runAddonQuickAction
+                                            onRunAddonQuickAction = viewModel::runAddonQuickAction,
+                                            onToggleNightBlueLightFilter = viewModel::toggleNightBlueLightFilter,
+                                            onToggleAudioOnlyScreenOff = viewModel::toggleAudioOnlyScreenOffMode,
+                                            onToggleLiveFpsOverlay = viewModel::toggleLiveFpsGpuBars,
+                                            onSetCustomResolution = viewModel::setTvCustomResolution,
+                                            onSetFontScale = viewModel::setTvFontScale,
+                                            onSetNightVolumeCap = viewModel::setNightVolumeCap,
+                                            onShowCalibrationSlide = viewModel::showCalibrationTestSlideOnTv,
+                                            onRunAudioDelaySyncBeep = viewModel::runAudioDelaySyncBeep,
+                                            onSwitchHardwareInput = viewModel::switchHardwareTvInput,
+                                            onBrowseTvDirectory = viewModel::browseTvDirectory,
+                                            onUploadFileToCurrentTvFolder = viewModel::pushFileToCurrentTvFolder,
+                                            onDeleteTvRemoteEntry = viewModel::deleteTvRemoteEntry,
+                                            onRunSpeedProbe = viewModel::runTvInternetSpeedProbe,
+                                            onRunDnsBenchmark = viewModel::runTvDnsBenchmark,
+                                            onFixClockAndCaptivePortal = viewModel::fixTvClockAndCaptivePortal,
+                                            onSendWakeOnLan = viewModel::sendWakeOnLanToTv,
+                                            onSendFloatingToast = viewModel::sendFloatingGlassToastToTv,
+                                            onInspectHardwareAndWidevine = viewModel::inspectFullHardwareAndWidevine,
+                                            onRefreshLogcatErrors = viewModel::refreshLiveLogcatErrors,
+                                            onRunPowerCommand = viewModel::runPowerMenuCommand
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}

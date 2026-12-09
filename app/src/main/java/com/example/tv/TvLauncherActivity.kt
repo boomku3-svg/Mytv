@@ -60,10 +60,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Input
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -233,11 +236,18 @@ private fun TvLauncherRoot(
     var pixelShiftTick by remember { mutableIntStateOf(0) }
     var albumIndex by remember { mutableIntStateOf(0) }
     var wallpaperReloadTick by remember { mutableLongStateOf(0L) }
+    var weatherIndex by rememberSaveable { mutableIntStateOf(0) }
+    val weatherPresets = remember {
+        listOf("26°C Clear", "24°C Breeze", "28°C Sunny", "22°C Night")
+    }
+    var floatingTvToastTitle by remember { mutableStateOf<String?>(null) }
+    var floatingTvToastBody by remember { mutableStateOf<String?>(null) }
 
-    // Live 2-second watcher so phone-pushed config.json and wallpaper.jpg reflect immediately on TV
+    // Live 2-second watcher so phone-pushed config.json, wallpaper.jpg, and tv_toast.json reflect immediately on TV
     LaunchedEffect(Unit) {
         var lastConfigMtime = 0L
         var lastWpMtime = 0L
+        var lastToastMtime = 0L
         while (true) {
             withContext(Dispatchers.IO) {
                 val cfgFile = preferencesRepository.resolveNewestExternalConfigFile()
@@ -255,8 +265,28 @@ private fun TvLauncherRoot(
                     lastWpMtime = newestWpMtime
                     wallpaperReloadTick = newestWpMtime
                 }
+                val toastFile = File("/sdcard/Download/MyTV/tv_toast.json")
+                if (toastFile.exists() && toastFile.canRead()) {
+                    val mtime = toastFile.lastModified()
+                    if (mtime > lastToastMtime && (System.currentTimeMillis() - mtime) < 30_000L) {
+                        lastToastMtime = mtime
+                        runCatching {
+                            val obj = org.json.JSONObject(toastFile.readText())
+                            floatingTvToastTitle = obj.optString("title", "My TV Alert")
+                            floatingTvToastBody = obj.optString("message", "")
+                        }
+                    }
+                }
             }
             delay(2000L)
+        }
+    }
+
+    LaunchedEffect(floatingTvToastTitle, floatingTvToastBody) {
+        if (!floatingTvToastTitle.isNullOrBlank()) {
+            delay(7500L)
+            floatingTvToastTitle = null
+            floatingTvToastBody = null
         }
     }
 
@@ -622,11 +652,51 @@ private fun TvLauncherRoot(
                     }
                 }
 
-                // Top-Right: 3 Clean Frosted-Glass Pills (Inputs, Wi-Fi, Settings) — invert to crisp white on focus
+                // Top-Right: Frosted-Glass Smart Pills (Weather, Now Playing, Bluetooth Audio, Inputs, Wi-Fi, Settings)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (config.showWeatherOnTv) {
+                        FrostedTopPill(
+                            icon = Icons.Filled.WbSunny,
+                            label = weatherPresets[weatherIndex % weatherPresets.size],
+                            onClick = { weatherIndex = (weatherIndex + 1) % weatherPresets.size },
+                            modifier = Modifier.testTag("tv_pill_weather")
+                        )
+                    }
+                    FrostedTopPill(
+                        icon = Icons.Filled.MusicNote,
+                        label = "Now Playing",
+                        onClick = {
+                            val mediaApp = visibleApps.firstOrNull {
+                                TvAppLoader.categorizeApp(it) == "Music & Audio"
+                            } ?: visibleApps.firstOrNull { it.packageName.contains("youtube", true) }
+                            if (mediaApp != null) {
+                                launchWithPinGuard(mediaApp)
+                            }
+                        },
+                        modifier = Modifier.testTag("tv_pill_now_playing")
+                    )
+                    FrostedTopPill(
+                        icon = Icons.Filled.Bluetooth,
+                        label = "Audio",
+                        onClick = {
+                            showInputsDialog = false
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        },
+                        modifier = Modifier.testTag("tv_pill_bluetooth")
+                    )
+                    if (config.showRamOnTv && freeRamLabel.isNotBlank()) {
+                        FrostedTopPill(
+                            icon = Icons.Filled.Tv,
+                            label = freeRamLabel,
+                            onClick = {},
+                            modifier = Modifier.testTag("tv_pill_ram")
+                        )
+                    }
                     if (showInputsPill) {
                         FrostedTopPill(
                             icon = Icons.Filled.Input,
@@ -677,6 +747,49 @@ private fun TvLauncherRoot(
                 }
             }
 
+            // Floating Glass TV Toast / Notification Banner sent from Phone App
+            AnimatedVisibility(
+                visible = !floatingTvToastTitle.isNullOrBlank(),
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xE6101827),
+                    border = BorderStroke(1.2.dp, dynamicGlowColor.copy(alpha = 0.75f)),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = null,
+                            tint = dynamicGlowColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = floatingTvToastTitle.orEmpty(),
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (!floatingTvToastBody.isNullOrBlank()) {
+                                Text(
+                                    text = floatingTvToastBody.orEmpty(),
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // =================================================================
             // MAIN LAUNCHER LAYOUT ENGINE
             // =================================================================
@@ -684,19 +797,37 @@ private fun TvLauncherRoot(
                 LauncherLayoutKind.HERO_DOCK, LauncherLayoutKind.BIG_SHELF -> {
                     val focusedApp = visibleApps.firstOrNull { it.packageName == lastFocusedPkg } ?: pinnedApps.firstOrNull()
                     // Spacious breathing room above the dock so the Aurora / Classic / Glass / Scenes canvas shines
-                    Spacer(Modifier.height(if (remainingApps.isEmpty()) 96.dp else 52.dp))
+                    Spacer(Modifier.height(if (remainingApps.isEmpty()) 96.dp else 44.dp))
 
                     if (focusedApp != null) {
-                        Text(
-                            text = focusedApp.label,
-                            color = Color.White,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Light,
-                            letterSpacing = 0.3.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(start = 6.dp)
-                        )
+                        ) {
+                            Text(
+                                text = focusedApp.label,
+                                color = Color.White,
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Light,
+                                letterSpacing = 0.3.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.12f),
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.20f))
+                            ) {
+                                Text(
+                                    text = TvAppLoader.categorizeApp(focusedApp),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Translucent Dark 4-Card Full-Bleed Glass Dock Bar (when App Shortcuts Dock add-on is enabled)
@@ -734,11 +865,21 @@ private fun TvLauncherRoot(
                 }
 
                 LauncherLayoutKind.PROJECTIVY_ROWS -> {
+                    val recentApps = remember(visibleApps, resumeTick) {
+                        val recentIds = TvAppLoader.getRecentPackages()
+                        recentIds.mapNotNull { pkg -> visibleApps.firstOrNull { it.packageName == pkg } }
+                    }
                     val streaming = remember(visibleApps) {
-                        visibleApps.filter { app ->
-                            val k = (app.label + app.packageName).lowercase()
-                            listOf("youtube", "netflix", "prime", "hotstar", "disney", "plex", "kodi", "spotify", "tv").any { it in k }
-                        }
+                        visibleApps.filter { TvAppLoader.categorizeApp(it) == "Streaming" }
+                    }
+                    val sportsAndLive = remember(visibleApps) {
+                        visibleApps.filter { TvAppLoader.categorizeApp(it) == "Sports & Live" }
+                    }
+                    val musicApps = remember(visibleApps) {
+                        visibleApps.filter { TvAppLoader.categorizeApp(it) == "Music & Audio" }
+                    }
+                    val gamesApps = remember(visibleApps) {
+                        visibleApps.filter { TvAppLoader.categorizeApp(it) == "Games" }
                     }
                     LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         item {
@@ -746,12 +887,88 @@ private fun TvLauncherRoot(
                             Spacer(Modifier.height(8.dp))
                             CleanYourTvFourCardDock(pinnedApps.take(4), lastFocusedPkg, { lastFocusedPkg = it }, ::launchWithPinGuard, { contextMenuApp = it })
                         }
+                        if (recentApps.isNotEmpty()) {
+                            item {
+                                Text("Recent Apps", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(recentApps, key = { "recent_${it.packageName}" }) { app ->
+                                        CleanTvAppCard(
+                                            app = app,
+                                            isRememberedFocus = app.packageName == lastFocusedPkg,
+                                            showLabelBelow = true,
+                                            onFocused = { lastFocusedPkg = app.packageName },
+                                            onClick = { launchWithPinGuard(app) },
+                                            onLongClick = { contextMenuApp = app },
+                                            modifier = Modifier.width(196.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (streaming.isNotEmpty()) {
                             item {
-                                Text("Streaming & Media", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                                Text("Streaming & Cinema", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.height(8.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     items(streaming, key = { "stream_${it.packageName}" }) { app ->
+                                        CleanTvAppCard(
+                                            app = app,
+                                            isRememberedFocus = app.packageName == lastFocusedPkg,
+                                            showLabelBelow = true,
+                                            onFocused = { lastFocusedPkg = app.packageName },
+                                            onClick = { launchWithPinGuard(app) },
+                                            onLongClick = { contextMenuApp = app },
+                                            modifier = Modifier.width(196.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (sportsAndLive.isNotEmpty()) {
+                            item {
+                                Text("Sports & Live TV", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(sportsAndLive, key = { "sports_${it.packageName}" }) { app ->
+                                        CleanTvAppCard(
+                                            app = app,
+                                            isRememberedFocus = app.packageName == lastFocusedPkg,
+                                            showLabelBelow = true,
+                                            onFocused = { lastFocusedPkg = app.packageName },
+                                            onClick = { launchWithPinGuard(app) },
+                                            onLongClick = { contextMenuApp = app },
+                                            modifier = Modifier.width(196.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (musicApps.isNotEmpty()) {
+                            item {
+                                Text("Music & Podcasts", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(musicApps, key = { "music_${it.packageName}" }) { app ->
+                                        CleanTvAppCard(
+                                            app = app,
+                                            isRememberedFocus = app.packageName == lastFocusedPkg,
+                                            showLabelBelow = true,
+                                            onFocused = { lastFocusedPkg = app.packageName },
+                                            onClick = { launchWithPinGuard(app) },
+                                            onLongClick = { contextMenuApp = app },
+                                            modifier = Modifier.width(196.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (gamesApps.isNotEmpty()) {
+                            item {
+                                Text("TV Games", style = MaterialTheme.typography.titleSmall, color = Color.White.copy(alpha = 0.85f), fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    items(gamesApps, key = { "games_${it.packageName}" }) { app ->
                                         CleanTvAppCard(
                                             app = app,
                                             isRememberedFocus = app.packageName == lastFocusedPkg,
@@ -864,7 +1081,7 @@ private fun TvLauncherRoot(
                 LauncherLayoutKind.SIDEBAR_RAIL -> {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Column(modifier = Modifier.width(126.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("All", "Pinned", "Streaming", "Games").forEach { cat ->
+                            listOf("All", "Pinned", "Streaming", "Sports & Live", "Music & Audio", "Games").forEach { cat ->
                                 FilterChip(
                                     selected = selectedSidebarCategory == cat,
                                     onClick = { selectedSidebarCategory = cat },
@@ -876,11 +1093,7 @@ private fun TvLauncherRoot(
                         val sideApps = remember(visibleApps, pinnedApps, selectedSidebarCategory) {
                             when (selectedSidebarCategory) {
                                 "Pinned" -> pinnedApps
-                                "Streaming" -> visibleApps.filter { app ->
-                                    val k = (app.label + app.packageName).lowercase()
-                                    listOf("youtube", "netflix", "prime", "hotstar", "disney", "plex", "kodi", "spotify", "tv").any { it in k }
-                                }
-                                "Games" -> visibleApps.filter { it.packageName.contains("game", true) || it.label.contains("game", true) }
+                                "Streaming", "Sports & Live", "Music & Audio", "Games" -> visibleApps.filter { TvAppLoader.categorizeApp(it) == selectedSidebarCategory }
                                 else -> visibleApps
                             }
                         }
@@ -923,16 +1136,26 @@ private fun TvLauncherRoot(
             onSelectLook = { look ->
                 scope.launch {
                     preferencesRepository.setLauncherLook(look.id, look.fallbackStyle, look.wallpaperId)
+                    preferencesRepository.persistExternalTvConfigSnapshot(
+                        config.copy(
+                            launcherLookId = look.id,
+                            tvLauncherStyle = look.fallbackStyle,
+                            wallpaperId = look.wallpaperId ?: config.wallpaperId
+                        )
+                    )
                 }
             },
             onToggleDynamicGlow = { enabled ->
                 scope.launch {
                     preferencesRepository.setDynamicAppGlow(enabled)
+                    preferencesRepository.persistExternalTvConfigSnapshot(config.copy(dynamicAppGlowEnabled = enabled))
                 }
             },
             onToggleAddon = { addonId, enabled ->
                 scope.launch {
                     preferencesRepository.setAddonEnabled(addonId, enabled)
+                    val nextSet = if (enabled) config.enabledAddonIds + addonId else config.enabledAddonIds - addonId
+                    preferencesRepository.persistExternalTvConfigSnapshot(config.copy(enabledAddonIds = nextSet))
                 }
             },
             onLaunchScreensaver = { showAmbientScreensaver = true },

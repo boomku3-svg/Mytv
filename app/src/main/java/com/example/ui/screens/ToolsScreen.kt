@@ -75,12 +75,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.adb.TvRemoteFileEntry
 import com.example.data.model.InstalledTvApp
 import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.RemoteButtonSlot
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.ui.components.AddonsHubCard
 import com.example.ui.components.CartoonPopCard
+import com.example.ui.components.CinemaDisplayAndAudioStudioSection
+import com.example.ui.components.HardwareWidevineAndPowerLabSection
+import com.example.ui.components.NetworkAndWakeOnLanStudioSection
+import com.example.ui.components.TvFileAndUsbExplorerSection
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMyTvColors
 import com.example.viewmodel.ConnectionStatus
@@ -120,9 +125,31 @@ fun ToolsScreen(
     onExtractApkToUri: (packageName: String, destUri: Uri) -> Unit,
     onToggleDynamicAppGlow: (Boolean) -> Unit = {},
     onToggleAddon: (addonId: String, enabled: Boolean) -> Unit = { _, _ -> },
-    onRunAddonQuickAction: (addonId: String) -> Unit = {}
+    onRunAddonQuickAction: (addonId: String) -> Unit = {},
+    onToggleNightBlueLightFilter: (Boolean, Int) -> Unit = { _, _ -> },
+    onToggleAudioOnlyScreenOff: (Boolean) -> Unit = {},
+    onToggleLiveFpsOverlay: (Boolean) -> Unit = {},
+    onSetCustomResolution: (String?) -> Unit = {},
+    onSetFontScale: (Float) -> Unit = {},
+    onSetNightVolumeCap: (Int) -> Unit = {},
+    onShowCalibrationSlide: (String) -> Unit = {},
+    onRunAudioDelaySyncBeep: () -> Unit = {},
+    onSwitchHardwareInput: (String) -> Unit = {},
+    onBrowseTvDirectory: (String) -> Unit = {},
+    onUploadFileToCurrentTvFolder: (Uri) -> Unit = {},
+    onDeleteTvRemoteEntry: (TvRemoteFileEntry) -> Unit = {},
+    onRunSpeedProbe: () -> Unit = {},
+    onRunDnsBenchmark: () -> Unit = {},
+    onFixClockAndCaptivePortal: () -> Unit = {},
+    onSendWakeOnLan: (String) -> Unit = {},
+    onSendFloatingToast: (String, String) -> Unit = { _, _ -> },
+    onInspectHardwareAndWidevine: () -> Unit = {},
+    onRefreshLogcatErrors: () -> Unit = {},
+    onRunPowerCommand: (String) -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
+    // 0 = All Clean & Apps, 1 = Display & Audio, 2 = Files & USB, 3 = Network & Toast, 4 = Hardware & Power
+    var selectedStudioSubTab by rememberSaveable { mutableIntStateOf(0) }
     var allowDowngrade by rememberSaveable { mutableStateOf(false) }
     var castUrlInput by rememberSaveable { mutableStateOf("") }
     var shellInput by rememberSaveable { mutableStateOf("") }
@@ -234,6 +261,81 @@ fun ToolsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // CATEGORIZED PRO COMMAND STUDIO SUB-TABS
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    0 to "All Clean & Apps",
+                    1 to "Display & Audio",
+                    2 to "Files & USB",
+                    3 to "Network & Toast",
+                    4 to "Hardware & Power"
+                ).forEach { (idx, title) ->
+                    FilterChip(
+                        selected = selectedStudioSubTab == idx,
+                        onClick = {
+                            selectedStudioSubTab = idx
+                            if (idx == 2 && uiState.tvFileEntries.isEmpty()) {
+                                onBrowseTvDirectory(uiState.currentTvFilePath)
+                            }
+                        },
+                        label = { Text(title, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("tools_subtab_$idx")
+                    )
+                }
+            }
+        }
+
+        if (selectedStudioSubTab == 1) {
+            item {
+                CinemaDisplayAndAudioStudioSection(
+                    uiState = uiState,
+                    onToggleNightBlueLightFilter = onToggleNightBlueLightFilter,
+                    onToggleAudioOnlyScreenOff = onToggleAudioOnlyScreenOff,
+                    onToggleLiveFpsOverlay = onToggleLiveFpsOverlay,
+                    onSetCustomResolution = onSetCustomResolution,
+                    onSetFontScale = onSetFontScale,
+                    onSetNightVolumeCap = onSetNightVolumeCap,
+                    onShowCalibrationSlide = onShowCalibrationSlide,
+                    onRunAudioDelaySyncBeep = onRunAudioDelaySyncBeep,
+                    onSwitchHardwareInput = onSwitchHardwareInput
+                )
+            }
+        } else if (selectedStudioSubTab == 2) {
+            item {
+                TvFileAndUsbExplorerSection(
+                    uiState = uiState,
+                    onBrowseDirectory = onBrowseTvDirectory,
+                    onUploadFileToCurrentFolder = onUploadFileToCurrentTvFolder,
+                    onDeleteEntry = onDeleteTvRemoteEntry,
+                    onInstallRemoteApk = { path -> onInstallRemoteApk(path, allowDowngrade) }
+                )
+            }
+        } else if (selectedStudioSubTab == 3) {
+            item {
+                NetworkAndWakeOnLanStudioSection(
+                    uiState = uiState,
+                    onRunSpeedProbe = onRunSpeedProbe,
+                    onRunDnsBenchmark = onRunDnsBenchmark,
+                    onFixClockAndCaptivePortal = onFixClockAndCaptivePortal,
+                    onSendWakeOnLan = onSendWakeOnLan,
+                    onSendFloatingToast = onSendFloatingToast
+                )
+            }
+        } else if (selectedStudioSubTab == 4) {
+            item {
+                HardwareWidevineAndPowerLabSection(
+                    uiState = uiState,
+                    onInspectHardwareAndWidevine = onInspectHardwareAndWidevine,
+                    onRefreshLogcatErrors = onRefreshLogcatErrors,
+                    onRunPowerCommand = onRunPowerCommand
+                )
+            }
+        }
+
         // 0. ONE-TAP ALL CLEAN (CleanYourTV Engine — gathin23/cleanyourtv + Auto-Fix + Live Logs + 150s Watchdog)
         item {
             CartoonPopCard(borderColor = extended.glowStart) {

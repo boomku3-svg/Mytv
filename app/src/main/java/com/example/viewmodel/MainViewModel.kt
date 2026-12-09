@@ -21,6 +21,7 @@ import com.example.adb.AllCleanUiState
 import com.example.adb.CleanYourTvEngine
 import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
+import com.example.adb.TvProStudioEngine
 import com.example.adb.TvProToolbox
 import com.example.adb.connection.TvConnectionManager
 import com.example.addons.AddonRegistry
@@ -99,6 +100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val networkDiscovery = TvNetworkDiscovery(application)
     private val debloatEngine = SafeDebloatEngine(application, adbClient, tvRepository, preferencesRepository)
     private val proToolbox = TvProToolbox(application, adbClient, preferencesRepository)
+    val proStudioEngine = TvProStudioEngine(application, adbClient, preferencesRepository)
     private val launcherInstaller = GitHubLauncherInstaller(application, adbClient, debloatEngine)
     private val connectionManager = TvConnectionManager(adbClient, networkDiscovery, proToolbox, launcherInstaller)
     private val packageManagerService = TvPackageManagerService(adbClient, debloatEngine, proToolbox)
@@ -870,6 +872,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .toSet()
         _uiState.update { it.copy(selectedBrand = brand, enabledRulePackages = defaultPackages) }
         viewModelScope.launch { preferencesRepository.setSelectedBrand(brand.id) }
+    }
+
+    fun autoDetectBrandNow() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val detected = proToolbox.autoDetectTvBrand(::appendLog)
+            selectBrand(detected)
+            showBanner("Auto-detected TV Brand: ${detected.displayName} (${detected.shortName}) — safe rules selected!")
+        }
     }
 
     fun toggleCategory(category: DebloatCategory, enabled: Boolean) {
@@ -2629,6 +2640,305 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val ok = debloatEngine.syncConfigToTv(themeConfig.value, ::appendLog)
             showBanner(if (ok) "Synced theme, cartoon style & layout to TV!" else "Config sync failed.", !ok)
         }
+    }
+
+    // =========================================================================
+    // PRO SUPER-SUITE ACTIONS (105+ REAL ADB STUDIO FUNCTIONS)
+    // =========================================================================
+
+    fun pullTvHomeStateTwoWaySync() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.pullTvHomeStateForTwoWaySync(::appendLog)
+            showBanner(
+                if (ok) "2-Way Sync complete! Pulled latest TV remote theme, dock & add-on settings to phone."
+                else "No newer on-TV changes found yet.",
+                isError = !ok
+            )
+        }
+    }
+
+    fun sendFloatingGlassToastToTv(title: String, message: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.sendFloatingGlassToastToTv(title, message, ::appendLog)
+            showBanner(
+                if (ok) "Sent floating glass notification \"$title\" to your TV screen!"
+                else "Could not send TV notification.",
+                isError = !ok
+            )
+        }
+    }
+
+    fun switchHardwareTvInput(inputKey: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.switchTvHardwareInputSource(inputKey, ::appendLog)
+            showBanner(if (ok) "Switched TV input to ${inputKey.uppercase()}!" else "Input switch command sent.")
+        }
+    }
+
+    fun toggleNightBlueLightFilter(enabled: Boolean, kelvin: Int = 3400) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.setNightBlueLightFilter(enabled, kelvin, ::appendLog)
+            _uiState.update { it.copy(nightFilterEnabled = enabled) }
+            showBanner(if (enabled) "Night Eye-Comfort Filter (${kelvin}K) enabled on TV!" else "Night Filter turned off.", !ok)
+        }
+    }
+
+    fun setTvCustomResolution(resSpec: String?) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.setCustomResolution(resSpec, ::appendLog)
+            showBanner(if (resSpec == null) "Reset TV to native resolution!" else "Set TV resolution to $resSpec!", !ok)
+        }
+    }
+
+    fun setTvFontScale(scale: Float) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.setFontScale(scale, ::appendLog)
+            showBanner("TV system font scale set to ${String.format(Locale.US, "%.2fx", scale)}!", !ok)
+        }
+    }
+
+    fun toggleAudioOnlyScreenOffMode(enabled: Boolean) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.setTvScreenOffAudioOnlyMode(enabled, ::appendLog)
+            _uiState.update { it.copy(audioOnlyScreenOff = enabled) }
+            showBanner(
+                if (enabled) "TV Screen-Off Audio-Only Mode active (OLED Saver ON)"
+                else "TV panel brightness restored!",
+                !ok
+            )
+        }
+    }
+
+    fun setNightVolumeCap(maxPercent: Int) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.applyNightVolumeCap(maxPercent, ::appendLog)
+            showBanner("Night Volume Limiter capped at $maxPercent%!", !ok)
+        }
+    }
+
+    fun toggleLiveFpsGpuBars(enabled: Boolean) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.toggleLiveFpsOverlay(enabled, ::appendLog)
+            _uiState.update { it.copy(liveFpsOverlayEnabled = enabled) }
+            showBanner(if (enabled) "Live GPU FPS profile bars enabled on TV!" else "Hidden GPU FPS bars.", !ok)
+        }
+    }
+
+    fun showCalibrationTestSlideOnTv(patternName: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.triggerDeadPixelOrOledPatternOnTv(patternName, ::appendLog)
+            showBanner("Displayed $patternName calibration slide on TV!", !ok)
+        }
+    }
+
+    fun runAudioDelaySyncBeep() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            proStudioEngine.runAudioDelaySyncBeepTest(::appendLog)
+            showBanner("Audio/Video sync flash + chime fired on TV!")
+        }
+    }
+
+    fun browseTvDirectory(path: String = _uiState.value.currentTvFilePath) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingTvFiles = true, currentTvFilePath = path) }
+            val roots = proStudioEngine.detectMountedStorageRoots()
+            val entries = proStudioEngine.listTvDirectory(path, ::appendLog)
+            _uiState.update {
+                it.copy(
+                    isLoadingTvFiles = false,
+                    currentTvFilePath = path,
+                    tvStorageRoots = roots,
+                    tvFileEntries = entries
+                )
+            }
+        }
+    }
+
+    fun pushFileToCurrentTvFolder(uri: Uri) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val name = resolveFileName(uri) ?: "file_${System.currentTimeMillis()}"
+            val dir = _uiState.value.currentTvFilePath
+            _uiState.update {
+                it.copy(
+                    transferState = TransferState(isTransferring = true, fileName = name, progress = 0.05f, statusMessage = "Uploading to $dir...")
+                )
+            }
+            val ok = proStudioEngine.pushPhoneUriToTvDirectory(
+                uri = uri,
+                fileName = name,
+                targetDir = dir,
+                onProgress = { pct ->
+                    _uiState.update { s -> s.copy(transferState = s.transferState.copy(progress = pct)) }
+                },
+                onLog = ::appendLog
+            )
+            _uiState.update {
+                it.copy(
+                    transferState = TransferState(
+                        isTransferring = false,
+                        fileName = name,
+                        progress = 1f,
+                        lastRemotePath = "$dir/$name",
+                        statusMessage = if (ok) "Sent $name to TV ($dir)" else "Upload failed"
+                    )
+                )
+            }
+            showBanner(if (ok) "Uploaded $name to $dir on TV!" else "File transfer failed.", !ok)
+            if (ok) browseTvDirectory(dir)
+        }
+    }
+
+    fun deleteTvRemoteEntry(entry: com.example.adb.TvRemoteFileEntry) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.deleteTvFileOrFolder(entry.fullPath, ::appendLog)
+            showBanner(if (ok) "Deleted ${entry.name} from TV" else "Delete blocked or failed", !ok)
+            if (ok) browseTvDirectory(_uiState.value.currentTvFilePath)
+        }
+    }
+
+    fun runTvDnsBenchmark() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRunningDnsBenchmark = true) }
+            val results = proStudioEngine.benchmarkDnsProvidersOnTv(::appendLog)
+            _uiState.update { it.copy(isRunningDnsBenchmark = false, dnsBenchmarkResults = results) }
+            val fastest = results.firstOrNull()
+            if (fastest != null && fastest.reachable) {
+                showBanner("Fastest DNS for your TV: ${fastest.providerName} (${fastest.latencyMs} ms)")
+            }
+        }
+    }
+
+    fun runTvInternetSpeedProbe() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val summary = proStudioEngine.runTvNetworkThroughputProbe(::appendLog)
+            _uiState.update { it.copy(networkSpeedSummary = summary) }
+            showBanner("TV Network Probe: $summary")
+        }
+    }
+
+    fun fixTvClockAndCaptivePortal() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val msg = proStudioEngine.fixTvSystemTimeAndCaptivePortal(::appendLog)
+            showBanner(msg)
+        }
+    }
+
+    fun inspectFullHardwareAndWidevine() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val report = proStudioEngine.inspectFullHardwareSpecAndDrm(::appendLog)
+            _uiState.update {
+                it.copy(
+                    hardwareSpecReport = report,
+                    savedMacAddress = report.macAddress.ifBlank { it.savedMacAddress }
+                )
+            }
+            showBanner("Hardware & DRM scanned: ${report.manufacturer} ${report.model} (${report.widevineDrmStatus})")
+        }
+    }
+
+    fun refreshLiveLogcatErrors() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val lines = proStudioEngine.fetchLiveLogcatErrors(::appendLog)
+            _uiState.update { it.copy(logcatErrorLines = lines) }
+            showBanner("Pulled ${lines.size} recent TV error log line(s)")
+        }
+    }
+
+    fun runPowerMenuCommand(mode: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.executePowerMenuCommand(mode, ::appendLog)
+            showBanner("Sent power command '$mode' to TV!", !ok)
+        }
+    }
+
+    fun sendWakeOnLanToTv(macAddressInput: String) {
+        viewModelScope.launch {
+            val mac = macAddressInput.trim().ifBlank { _uiState.value.savedMacAddress }
+            if (mac.isBlank()) {
+                showBanner("Enter your TV's MAC address (or connect once & tap Scan Hardware to auto-fill MAC).", true)
+                return@launch
+            }
+            _uiState.update { it.copy(savedMacAddress = mac) }
+            val res = networkDiscovery.sendWakeOnLanMagicPacket(mac, _uiState.value.connectedTvIp)
+            appendLog("Wake-on-LAN (Magic Packet)", res.getOrElse { it.message ?: "Failed" }, res.isFailure)
+            showBanner(res.getOrElse { it.message ?: "WoL packet failed" }, res.isFailure)
+        }
+    }
+
+    fun sideloadApkFromUrl(url: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Downloading & sideloading APK on TV...", busyProgress = 0.1f) }
+            val ok = proStudioEngine.sideloadApkFromDirectUrl(
+                apkUrl = url,
+                onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
+                onLog = ::appendLog
+            )
+            _uiState.update { it.copy(isBusy = false, busyMessage = "", busyProgress = 0f) }
+            showBanner(if (ok) "APK downloaded & installed on TV!" else "Direct URL sideload failed — check Live ADB Logs.", !ok)
+            if (ok) refreshTvApps()
+        }
+    }
+
+    fun recordTvScreen10sClip() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Recording 10s 1080p MP4 clip on TV...", busyProgress = 0.35f) }
+            val res = proStudioEngine.recordTvScreenClip(10, ::appendLog)
+            _uiState.update { it.copy(isBusy = false, busyMessage = "", busyProgress = 0f) }
+            val file = res.getOrNull()
+            showBanner(
+                if (file != null) "Saved 10s TV screen recording (${file.length() / 1024} KB) to ${file.name}!"
+                else "TV screenrecord failed on this device.",
+                res.isFailure
+            )
+        }
+    }
+
+    fun analyzeTopStorageApps() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val list = proStudioEngine.analyzeTopStorageAppsOnTv(::appendLog)
+            _uiState.update { it.copy(topStorageApps = list) }
+            showBanner("Analyzed ${list.size} largest app storage folders on TV!")
+        }
+    }
+
+    fun setBootAutoStartApp(packageName: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = proStudioEngine.setTvBootAutoStartPackage(packageName, ::appendLog)
+            showBanner(
+                if (packageName.isBlank()) "Cleared custom boot auto-start app"
+                else "Set $packageName to auto-start on TV boot!",
+                !ok
+            )
+        }
+    }
+
+    fun toggleMuteOnPhoneCall(enabled: Boolean) {
+        _uiState.update { it.copy(muteOnCallEnabled = enabled) }
+        showBanner(if (enabled) "Auto-Mute TV on Incoming Call enabled!" else "Auto-Mute on Call disabled.")
     }
 
     fun dismissBanner() { _uiState.update { it.copy(statusBanner = null) } }

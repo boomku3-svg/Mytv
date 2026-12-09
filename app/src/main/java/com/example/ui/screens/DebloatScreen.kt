@@ -115,7 +115,10 @@ fun DebloatScreen(
     onSetDisplayDpi: (Int?) -> Unit,
     onSetOverscan: (Int) -> Unit,
     onSetSleepTimer: (Int) -> Unit,
-    onSetBgProcessLimit: (Int) -> Unit
+    onSetBgProcessLimit: (Int) -> Unit,
+    onAutoDetectBrand: () -> Unit = {},
+    onRunDnsBenchmark: () -> Unit = {},
+    onAnalyzeTopStorage: () -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
@@ -293,12 +296,24 @@ fun DebloatScreen(
             }
         }
 
-        // 3. 12-Brand Smart Selector + Shareable JSON Export / Import
+        // 3. 12-Brand Smart Selector + Auto-Detect + Shareable JSON Export / Import
         item {
             CartoonPopCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Filled.Security, contentDescription = null, tint = extended.success)
-                    Text("12-Brand Profile & JSON Share", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Security, contentDescription = null, tint = extended.success)
+                        Text("12-Brand Profile & JSON Share", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                    FilledTonalButton(
+                        onClick = onAutoDetectBrand,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("Auto-Detect Brand", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
                 Text(
                     "Hardcoded Anti-Brick Shield locks Settings, SystemUI, Play Store, Bluetooth & Wi-Fi.",
@@ -333,6 +348,70 @@ fun DebloatScreen(
                         Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
                         Text("Import JSON")
+                    }
+                }
+            }
+        }
+
+        // 3.5 DNS Ping Benchmark & App Storage Analyzer
+        item {
+            CartoonPopCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ad-Block DNS Ping Benchmark & Storage", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text("Measure live DNS ping on TV and scan largest app storage folders", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(
+                        onClick = onRunDnsBenchmark,
+                        enabled = !uiState.isRunningDnsBenchmark,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (uiState.isRunningDnsBenchmark) "Pinging DNS..." else "Benchmark DNS")
+                    }
+                    OutlinedButton(
+                        onClick = onAnalyzeTopStorage,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Analyze Storage")
+                    }
+                }
+                if (uiState.dnsBenchmarkResults.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        uiState.dnsBenchmarkResults.forEachIndexed { idx, res ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${if (idx == 0) "🏆 " else "• "}${res.providerName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (idx == 0) FontWeight.ExtraBold else FontWeight.Normal
+                                )
+                                Text(
+                                    text = if (res.reachable) "${res.latencyMs} ms" else "Timeout",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (idx == 0) extended.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                if (uiState.topStorageApps.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Top TV App Data Consumers:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    uiState.topStorageApps.take(6).forEach { (pkg, size) ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(pkg, style = MaterialTheme.typography.bodySmall)
+                            Text(size, style = MaterialTheme.typography.labelSmall, color = extended.glowStart)
+                        }
                     }
                 }
             }

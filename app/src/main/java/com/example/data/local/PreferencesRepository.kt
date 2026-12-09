@@ -325,6 +325,26 @@ class PreferencesRepository(private val context: Context) {
         return candidates.maxByOrNull { it.lastModified() }
     }
 
+    /**
+     * 2-Way Live Sync: writes any on-TV remote changes (theme, look, pinned apps, add-ons)
+     * back to the shared external config.json so the phone app can pull live TV changes.
+     */
+    fun persistExternalTvConfigSnapshot(config: ThemeAndLauncherConfig) {
+        val rawJson = serializeConfigToJson(config)
+        runCatching {
+            context.getExternalFilesDir(null)?.let { dir ->
+                dir.mkdirs()
+                File(dir, "config.json").writeText(rawJson)
+            }
+        }
+        runCatching {
+            val sharedDir = File("/sdcard/Download/MyTV")
+            if (sharedDir.exists() || sharedDir.mkdirs()) {
+                File(sharedDir, "config.json").writeText(rawJson)
+            }
+        }
+    }
+
     suspend fun syncFromExternalTvConfigIfPresent(): Boolean {
         val externalConfigFile = resolveNewestExternalConfigFile() ?: return false
         return runCatching {

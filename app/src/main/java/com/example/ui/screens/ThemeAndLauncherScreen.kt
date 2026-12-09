@@ -140,12 +140,15 @@ fun ThemeAndLauncherScreen(
     onSetKidsMode: (Boolean, String?) -> Unit,
     onPushLauncherToTv: (disableStockAfterVerify: Boolean) -> Unit,
     onSyncConfigNow: () -> Unit,
-    onPreviewTvLauncher: () -> Unit
+    onPreviewTvLauncher: () -> Unit,
+    onPullTwoWaySync: () -> Unit = {},
+    onSideloadApkFromUrl: (String) -> Unit = {},
+    onSetBootAutoStartPkg: (String) -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
-    var activeSection by rememberSaveable { mutableIntStateOf(0) } // 0 = 29 Looks, 1 = Customize TV, 2 = 55 Themes & AI
+    var activeSection by rememberSaveable { mutableIntStateOf(0) } // 0 = 29 Launchers, 1 = Customize, 2 = 55 Themes & AI, 3 = FOSS & URL APK
     var selectedLookCat by rememberSaveable { mutableStateOf("All") }
     var focusedLookId by rememberSaveable(config.launcherLookId) { mutableStateOf(config.launcherLookId) }
     var selectedThemeCat by rememberSaveable { mutableStateOf("All") }
@@ -154,6 +157,8 @@ fun ThemeAndLauncherScreen(
     var sharper4kPhoto by rememberSaveable { mutableStateOf(true) }
     var githubRepoInput by rememberSaveable(config.githubRepoUrl) { mutableStateOf(config.githubRepoUrl) }
     var copiedGradleHint by remember { mutableStateOf(false) }
+    var directApkUrlInput by rememberSaveable { mutableStateOf("") }
+    var bootAutoStartInput by rememberSaveable { mutableStateOf("") }
 
     val customPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPushCustomPhotoWallpaper(uri, sharper4kPhoto)
@@ -188,10 +193,10 @@ fun ThemeAndLauncherScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (activeSection == 0) 92.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Mode Pill Switcher: 29 Launchers | Customize | 55 Themes & AI
+            // Top Mode Pill Switcher: 29 Launchers | Customize | 55 Themes & AI | FOSS & URL APK
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("29 Launchers", "Customize", "55 Themes & AI").forEachIndexed { idx, label ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("29 Launchers", "Customize", "55 Themes & AI", "FOSS & URL APK").forEachIndexed { idx, label ->
                         FilterChip(
                             selected = activeSection == idx,
                             onClick = { activeSection = idx },
@@ -203,8 +208,32 @@ fun ThemeAndLauncherScreen(
                                     fontWeight = if (activeSection == idx) FontWeight.ExtraBold else FontWeight.Medium
                                 )
                             },
-                            modifier = Modifier.weight(1f).testTag("looks_tab_$idx")
+                            modifier = Modifier.testTag("looks_tab_$idx")
                         )
+                    }
+                }
+            }
+
+            // 2-Way Live Sync Bar (Phone <-> TV Glass Home)
+            item {
+                CartoonPopCard(contentPadding = 12.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("2-Way Live TV Home Sync", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                            Text("Pull changes made with your TV remote or push phone config to TV", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = onPullTwoWaySync, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                Text("Pull TV")
+                            }
+                            Button(onClick = onSyncConfigNow, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                                Text("Push TV")
+                            }
+                        }
                     }
                 }
             }
@@ -691,7 +720,7 @@ fun ThemeAndLauncherScreen(
                     }
                 }
 
-                else -> {
+                2 -> {
                     // AI Custom 16:9 Wallpaper Studio
                     item {
                         CartoonPopCard(borderColor = extended.glowEnd) {
@@ -887,6 +916,98 @@ fun ThemeAndLauncherScreen(
                                         }
                                         Text(wp.name, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    // Direct URL APK Sideloader
+                    item {
+                        CartoonPopCard(borderColor = extended.glowStart) {
+                            Text("Direct URL APK Sideloader", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text("Paste any direct .apk download URL to download & install straight onto your TV over ADB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = directApkUrlInput,
+                                onValueChange = { directApkUrlInput = it },
+                                label = { Text("Direct .apk HTTP/HTTPS URL") },
+                                placeholder = { Text("https://example.com/tv-app.apk") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    if (directApkUrlInput.isNotBlank()) {
+                                        onSideloadApkFromUrl(directApkUrlInput.trim())
+                                    }
+                                },
+                                enabled = directApkUrlInput.isNotBlank() && !uiState.isBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download & Install on TV")
+                            }
+                        }
+                    }
+
+                    // Curated Safe FOSS TV App Hub
+                    item {
+                        CartoonPopCard {
+                            Text("Curated FOSS TV App Hub (Open-Source)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text("Verified open-source Android TV utilities with 1-tap direct install over ADB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                com.example.adb.TvProStudioEngine.CURATED_FOSS_TV_APPS.forEach { foss ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(foss.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold)
+                                                Text("${foss.category} • ${foss.packageName}", style = MaterialTheme.typography.labelSmall, color = extended.glowStart)
+                                                Text(foss.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Button(
+                                                onClick = { onSideloadApkFromUrl(foss.directApkUrl) },
+                                                enabled = !uiState.isBusy
+                                            ) {
+                                                Text("Install")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Auto-Start on TV Boot App Picker
+                    item {
+                        CartoonPopCard {
+                            Text("Auto-Start App on TV Boot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                            Text("Choose which app opens automatically when your TV turns on (leave blank for My TV Glass Home).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = bootAutoStartInput,
+                                    onValueChange = { bootAutoStartInput = it },
+                                    placeholder = { Text("com.google.android.youtube.tv") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = { onSetBootAutoStartPkg(bootAutoStartInput.trim()) }) {
+                                    Text("Save Boot App")
                                 }
                             }
                         }

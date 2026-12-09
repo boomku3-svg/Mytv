@@ -2,7 +2,10 @@ package com.example.viewmodel
 
 import com.example.adb.AllCleanUiState
 import com.example.adb.DebloatExecutionSummary
+import com.example.adb.DnsBenchmarkResult
 import com.example.adb.LauncherTakeoverResult
+import com.example.adb.TvHardwareSpecReport
+import com.example.adb.TvRemoteFileEntry
 import com.example.ai.AiWallpaperUiState
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.model.AdbLogEntry
@@ -31,7 +34,8 @@ enum class ConnectionStatus {
 enum class RemoteInputMode(val label: String) {
     DPAD("D-Pad"),
     TOUCHPAD("Touchpad"),
-    AIR_MOUSE("Air-Mouse")
+    AIR_MOUSE("Air-Mouse"),
+    GAMEPAD("Gamepad")
 }
 
 data class TransferState(
@@ -98,6 +102,21 @@ data class MainUiState(
     val tvScreenshotBytes: ByteArray? = null,
     val isCapturingScreenshot: Boolean = false,
     val customShellOutput: String = "",
+    val tvFileEntries: List<TvRemoteFileEntry> = emptyList(),
+    val currentTvFilePath: String = "/sdcard/Download",
+    val tvStorageRoots: List<String> = listOf("/sdcard", "/sdcard/Download", "/sdcard/Download/MyTV", "/sdcard/Movies"),
+    val isLoadingTvFiles: Boolean = false,
+    val dnsBenchmarkResults: List<DnsBenchmarkResult> = emptyList(),
+    val isRunningDnsBenchmark: Boolean = false,
+    val hardwareSpecReport: TvHardwareSpecReport = TvHardwareSpecReport(),
+    val logcatErrorLines: List<String> = emptyList(),
+    val topStorageApps: List<Pair<String, String>> = emptyList(),
+    val nightFilterEnabled: Boolean = false,
+    val audioOnlyScreenOff: Boolean = false,
+    val liveFpsOverlayEnabled: Boolean = false,
+    val savedMacAddress: String = "",
+    val muteOnCallEnabled: Boolean = false,
+    val networkSpeedSummary: String = "",
     val aiWallpaperState: AiWallpaperUiState = AiWallpaperUiState.Idle,
     val aiMessages: List<AiChatMessage> = listOf(
         AiChatMessage(

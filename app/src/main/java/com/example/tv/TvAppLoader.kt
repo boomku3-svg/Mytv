@@ -89,32 +89,63 @@ object TvAppLoader {
         return if (idx >= 0) idx else PRIORITY_STREAMING_KEYWORDS.size
     }
 
+    private val recentLaunchedSet = LinkedHashSet<String>()
+
+    fun getRecentPackages(): List<String> = synchronized(recentLaunchedSet) {
+        recentLaunchedSet.toList().reversed().take(4)
+    }
+
+    fun categorizeApp(app: TvLaunchableApp): String {
+        val k = "${app.packageName} ${app.label}".lowercase()
+        return when {
+            listOf("jiohotstar", "hotstar", "jiocinema", "cricbuzz", "sonyliv", "espn", "fancode", "dazn", "live", "tvinput").any { it in k } -> "Sports & Live"
+            listOf("spotify", "music", "ytmusic", "gaana", "saavn", "wynk", "audible", "podcast", "tunein").any { it in k } -> "Music & Audio"
+            listOf("youtube", "netflix", "prime", "amazonvideo", "disney", "appletv", "plex", "kodi", "vlc", "zee5", "voot", "mxplayer").any { it in k } -> "Streaming"
+            listOf("kids", "pbs", "cartoon", "nick", "disneyjunior", "khan", "duolingo").any { it in k } -> "Kids"
+            listOf("game", "playgames", "asphalt", "retroarch", "ppsspp", "steam", "geforce", "xbox").any { it in k } -> "Games"
+            else -> "Utilities"
+        }
+    }
+
     suspend fun loadCachedArtwork(context: Context, packageName: String): TvAppArtwork? =
         withContext(Dispatchers.IO) {
             artworkCache.get(packageName)?.let { return@withContext it }
             val pm = context.packageManager
 
-            // Try widescreen Android TV Leanback banner first (application or activity banner)
+            // 1. Check for custom/cached 16:9 banner on shared TV storage
+            val externalBannerFile = java.io.File("/sdcard/Download/MyTV/banners/$packageName.png")
+            if (externalBannerFile.exists() && externalBannerFile.canRead() && externalBannerFile.length() > 100L) {
+                val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(externalBannerFile.absolutePath) }.getOrNull()
+                if (decoded != null) {
+                    val art = TvAppArtwork(decoded.asImageBitmap(), isBanner = true)
+                    artworkCache.put(packageName, art)
+                    return@withContext art
+                }
+            }
+
+            // 2. Try widescreen Android TV Leanback banner (Application banner, Activity banner, or Leanback Logo)
             val bannerDrawable = runCatching {
                 pm.getApplicationBanner(packageName) ?: run {
                     val leanbackIntent = pm.getLeanbackLaunchIntentForPackage(packageName)
                     val resolve = leanbackIntent?.let { pm.resolveActivity(it, 0) }
                     resolve?.activityInfo?.loadBanner(pm)
+                        ?: resolve?.activityInfo?.loadLogo(pm)
+                        ?: pm.getApplicationLogo(packageName)
                 }
             }.getOrNull()
 
             if (bannerDrawable != null) {
-                val bmp = drawableToBitmap(bannerDrawable, maxWidth = 480, maxHeight = 270)
-                val isWide = bmp.width >= (bmp.height * 1.25f)
+                val bmp = drawableToBitmap(bannerDrawable, maxWidth = 512, maxHeight = 288)
+                val isWide = bmp.width >= (bmp.height * 1.22f)
                 val art = TvAppArtwork(bmp.asImageBitmap(), isBanner = isWide)
                 artworkCache.put(packageName, art)
                 return@withContext art
             }
 
-            // Fallback to crisp standard app icon (rendered inside full-bleed brand card)
+            // 3. Fallback to crisp high-res standard app icon (rendered inside full-bleed brand card)
             val iconDrawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
                 ?: return@withContext null
-            val bmp = drawableToBitmap(iconDrawable, maxWidth = 192, maxHeight = 192)
+            val bmp = drawableToBitmap(iconDrawable, maxWidth = 224, maxHeight = 224)
             val art = TvAppArtwork(bmp.asImageBitmap(), isBanner = false)
             artworkCache.put(packageName, art)
             art
@@ -131,6 +162,10 @@ object TvAppLoader {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
+            synchronized(recentLaunchedSet) {
+                recentLaunchedSet.remove(packageName)
+                recentLaunchedSet.add(packageName)
+            }
             true
         }.getOrDefault(false)
     }

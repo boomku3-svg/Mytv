@@ -219,4 +219,79 @@ class TvNetworkDiscovery(private val context: Context) {
             false
         }
     }
+
+    /**
+     * Sends a standard 102-byte IEEE 802.3 Wake-on-LAN (WoL) Magic Packet (6x 0xFF + 16x 6-byte MAC)
+     * over UDP port 9 and port 7 to wake a sleeping Android TV / Sony Bravia / Mi TV over LAN/Wi-Fi.
+     */
+    suspend fun sendWakeOnLanMagicPacket(
+        macAddress: String,
+        targetIpOrBroadcast: String = "255.255.255.255"
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanHex = macAddress.trim().replace(":", "").replace("-", "").replace(".", "")
+            require(cleanHex.length == 12 && cleanHex.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) {
+                "Invalid MAC address format ($macAddress). Expected AA:BB:CC:DD:EE:FF"
+            }
+            val macBytes = ByteArray(6) { i ->
+                cleanHex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            val magicPacket = ByteArray(6 + 16 * 6)
+            for (i in 0 until 6) {
+                magicPacket[i] = 0xFF.toByte()
+            }
+            for (rep in 0 until 16) {
+                System.arraycopy(macBytes, 0, magicPacket, 6 + rep * 6, 6)
+            }
+
+            val targets = buildSet {
+                add("255.255.255.255")
+                if (targetIpOrBroadcast.isNotBlank()) {
+                    add(targetIpOrBroadcast)
+                    val prefix = targetIpOrBroadcast.substringBeforeLast(".", "")
+                    if (prefix.count { it == '.' } == 2) {
+                        add("$prefix.255")
+                    }
+                }
+            }
+
+            java.net.DatagramSocket().use { socket ->
+                socket.broadcast = true
+                for (host in targets) {
+                    val addr = java.net.InetAddress.getByName(host)
+                    for (port in listOf(9, 7)) {
+                        val packet = java.net.DatagramPacket(magicPacket, magicPacket.size, addr, port)
+                        socket.send(packet)
+                    }
+                }
+            }
+            "Sent 102-byte Wake-on-LAN Magic Packet to $macAddress (${targets.joinToString()})"
+        }
+    }
+
+    /**
+     * Probes common ADB and Android 11–14 dynamic wireless debugging ports on a target TV IP.
+     */
+    suspend fun scanTvOpenAdbPort(
+        ipAddress: String,
+        extraPorts: List<Int> = emptyList()
+    ): Int? = withContext(Dispatchers.IO) {
+        val primaryCandidates = (listOf(5555, 5556, 5554, 62001) + extraPorts).distinct()
+        for (port in primaryCandidates) {
+            if (isPortOpen(ipAddress, port, 220)) return@withContext port
+        }
+        null
+    }
+
+    /**
+     * Generates the official Android 11–14 Wireless Debugging QR pairing payload string:
+     * WIFI:T:ADB;S:<serviceName>;P:<6digitOrPassword>;;
+     */
+    fun buildWirelessPairingQrPayload(
+        serviceName: String = "studio-mytv",
+        pairingCode: String
+    ): String {
+        val safeCode = pairingCode.trim().ifBlank { "000000" }
+        return "WIFI:T:ADB;S:$serviceName;P:$safeCode;;"
+    }
 }

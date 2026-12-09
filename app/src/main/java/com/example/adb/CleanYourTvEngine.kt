@@ -316,7 +316,11 @@ class CleanYourTvEngine(
             localApkUri = localApkUri,
             allowBuiltinFallback = true,
             onProgress = { msg, p -> onProgressPercent(12 + (p * 14).toInt(), msg) },
-            onLog = { tag, msg, isErr, code -> onLog(tag, msg, isErr, false, code) }
+            onLog = { tag, msg, isErr, code ->
+                val isFix = tag.contains("Auto-Fix", ignoreCase = true)
+                if (isFix) autoFixCount++
+                onLog(tag, msg, isErr, isFix, code)
+            }
         )
         if (acquiredResult.isFailure) {
             val errMsg = acquiredResult.exceptionOrNull()?.message ?: "Could not acquire launcher APK."
@@ -332,11 +336,24 @@ class CleanYourTvEngine(
         val acquiredApk = acquiredResult.getOrThrow()
         val activeLauncherPkg = acquiredApk.packageName
         onLauncherResolved(activeLauncherPkg, acquiredApk.sourceKind.label)
+
+        // Safely clean up any mistakenly installed non-TV phone controller APK (e.g. tv.cleanyour.app)
+        val removedPhoneApks = launcherInstaller.cleanupNonTvPhoneApks { tag, msg, isErr, code ->
+            val isFix = tag.contains("Auto-Fix", ignoreCase = true)
+            if (isFix && !isErr) autoFixCount++
+            onLog(tag, msg, isErr, isFix, code)
+        }
+
+        val skippedPhoneRepo = inspection.releaseApk != null && inspection.manifestPath != null && !inspection.hasHomeIntent
         markStep(
             1,
             if (acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) AllCleanStepStatus.AUTO_FIXED else AllCleanStepStatus.DONE,
-            "${acquiredApk.sourceKind.label}: $activeLauncherPkg",
-            if (acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) "Repo is source-only; using upgraded Built-In TV Launcher" else null
+            "${acquiredApk.sourceKind.label}: $activeLauncherPkg" + if (removedPhoneApks > 0) " • Cleaned $removedPhoneApks phone APK" else "",
+            when {
+                skippedPhoneRepo -> "Repo APK is a phone app (HOME=false); switched to Built-In Glass TV Home"
+                acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER -> "Repo is source-only; using Built-In Glass TV Home"
+                else -> null
+            }
         )
 
         // =========================================================================
@@ -593,8 +610,39 @@ class CleanYourTvEngine(
 
         adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
         delay(900L)
-        val homeFg = launcherInstaller.readCurrentForegroundActivity()
-        val homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
+        var homeFg = launcherInstaller.readCurrentForegroundActivity()
+        var homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
+
+        // Auto-Fix HOME Key Binding if a competing Home launcher (such as com.gathin.tvhome) intercepted KEYCODE_HOME
+        if (!homeReturned && homeFg.contains("/")) {
+            val interceptingPkg = homeFg.substringBefore("/").trim()
+            if (interceptingPkg.isNotBlank() &&
+                !interceptingPkg.equals(activeLauncherPkg, ignoreCase = true) &&
+                !DebloatCatalog.isCoreOsPackage(interceptingPkg)
+            ) {
+                autoFixCount++
+                onLog(
+                    "Auto-Fix HOME Binding",
+                    "HOME key went to competing launcher $interceptingPkg — pausing $interceptingPkg and re-binding default HOME to $activeLauncherPkg...",
+                    false,
+                    true,
+                    null
+                )
+                adbClient.shellWithExitCode("pm disable-user --user 0 $interceptingPkg")
+                launcherInstaller.applyAuthoritativeHomeRole(activeLauncherPkg, installResult.resolvedComponent) { tag, msg, isErr, code ->
+                    onLog(tag, msg, isErr, true, code)
+                }
+                if (!installResult.resolvedComponent.isNullOrBlank()) {
+                    adbClient.shellWithExitCode("am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n ${installResult.resolvedComponent}")
+                }
+                delay(650L)
+                adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
+                delay(900L)
+                homeFg = launcherInstaller.readCurrentForegroundActivity()
+                homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
+            }
+        }
+
         onLog(
             "Verify HOME Key Return",
             if (homeReturned) "Pressing HOME returned to $homeFg" else "HOME key went to $homeFg (expected $activeLauncherPkg)",

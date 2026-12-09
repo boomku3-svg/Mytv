@@ -115,7 +115,12 @@ fun RemoteScreen(
     onSendWakeOnLan: (String) -> Unit,
     onLaunchTvApp: (String) -> Unit,
     onPickTv: () -> Unit,
-    appRenames: Map<String, String> = emptyMap()
+    appRenames: Map<String, String> = emptyMap(),
+    onRunMacro: (String) -> Unit = {},
+    onCastUrlToTv: (String) -> Unit = {},
+    onRecordTvClip: () -> Unit = {},
+    onSendTvAlertToast: (String, String) -> Unit = { _, _ -> },
+    onSwitchHardwareInput: (String) -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
@@ -124,9 +129,12 @@ fun RemoteScreen(
 
     var keyboardInput by rememberSaveable { mutableStateOf("") }
     var packageLaunchInput by rememberSaveable { mutableStateOf("") }
+    var urlCastInput by rememberSaveable { mutableStateOf("") }
     var showNumpad by rememberSaveable { mutableStateOf(false) }
     var showWolDialog by rememberSaveable { mutableStateOf(false) }
-    var wolMac by rememberSaveable { mutableStateOf("") }
+    var wolMac by rememberSaveable(uiState.savedMacAddress) { mutableStateOf(uiState.savedMacAddress) }
+    var cursorNormX by remember { mutableFloatStateOf(0.5f) }
+    var cursorNormY by remember { mutableFloatStateOf(0.5f) }
 
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
@@ -171,7 +179,7 @@ fun RemoteScreen(
                 OutlinedTextField(
                     value = wolMac,
                     onValueChange = { wolMac = it },
-                    label = { Text("TV Ethernet MAC Address") },
+                    label = { Text("TV Ethernet / Wi-Fi MAC Address") },
                     placeholder = { Text("AA:BB:CC:DD:EE:FF") },
                     singleLine = true
                 )
@@ -229,36 +237,7 @@ fun RemoteScreen(
             )
         }
 
-        // Direct Launch by Package Name (power-user quick launcher)
-        item {
-            CartoonPopCard(contentPadding = 12.dp) {
-                Text("Launch Any App by Package Name", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = packageLaunchInput,
-                        onValueChange = { packageLaunchInput = it },
-                        placeholder = { Text("com.google.android.youtube.tv") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("remote_launch_pkg_input")
-                    )
-                    Button(
-                        onClick = {
-                            val pkg = packageLaunchInput.trim()
-                            if (pkg.isNotBlank()) {
-                                onLaunchTvApp(pkg)
-                                packageLaunchInput = ""
-                            }
-                        },
-                        modifier = Modifier.testTag("remote_launch_pkg_button")
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Launch package", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-
-        // Top Utility Bar
+        // Top Utility Bar + 4 Input Modes (D-Pad, Touchpad Cursor, Air-Mouse, Gamepad)
         item {
             CartoonPopCard {
                 Row(
@@ -308,25 +287,24 @@ fun RemoteScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     RemoteInputMode.entries.forEach { mode ->
                         FilterChip(
                             selected = uiState.remoteInputMode == mode,
                             onClick = { onSetInputMode(mode) },
-                            label = { Text(mode.label) },
-                            modifier = Modifier.weight(1f).testTag("remote_mode_${mode.name.lowercase()}")
+                            label = { Text(mode.label, maxLines = 1) },
+                            modifier = Modifier.testTag("remote_mode_${mode.name.lowercase()}")
                         )
                     }
                 }
             }
         }
 
-        // Main D-Pad / Swipe Touchpad / Air-Mouse Pointer Pad
+        // Main D-Pad / Virtual Mouse Trackpad + Scroll Bar / Air-Mouse / Retro Gamepad
         item {
             CartoonPopCard(borderColor = extended.glowStart) {
                 when (uiState.remoteInputMode) {
                     RemoteInputMode.DPAD -> {
-                        // Sleek Circular Glowing Remote Ring (TVCleanzer / ClearTV style)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -399,53 +377,110 @@ fun RemoteScreen(
                     }
 
                     RemoteInputMode.TOUCHPAD -> {
-                        var dragX by remember { mutableFloatStateOf(0f) }
-                        var dragY by remember { mutableFloatStateOf(0f) }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(210.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                                .pointerInput(Unit) {
-                                    detectTapGestures(onTap = { tapKey(AdbKeyEvents.KEYCODE_DPAD_CENTER, "OK") })
-                                }
-                                .pointerInput(Unit) {
-                                    detectDragGestures(
-                                        onDragEnd = { dragX = 0f; dragY = 0f },
-                                        onDrag = { _, dragAmount ->
-                                            dragX += dragAmount.x
-                                            dragY += dragAmount.y
-                                            val threshold = 75f
-                                            if (dragX > threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT"); dragX = 0f }
-                                            else if (dragX < -threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT"); dragX = 0f }
-                                            if (dragY > threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN"); dragY = 0f }
-                                            else if (dragY < -threshold) { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP"); dragY = 0f }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(215.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xFF0A101A))
+                                        .border(1.dp, extended.glowStart.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onAirMouseTap(cursorNormX, cursorNormY)
+                                                }
+                                            )
                                         }
-                                    )
+                                        .pointerInput(Unit) {
+                                            detectDragGestures(
+                                                onDrag = { _, dragAmount ->
+                                                    cursorNormX = (cursorNormX + dragAmount.x / size.width.coerceAtLeast(1)).coerceIn(0.02f, 0.98f)
+                                                    cursorNormY = (cursorNormY + dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.02f, 0.98f)
+                                                }
+                                            )
+                                        }
+                                        .testTag("remote_touchpad")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.align(Alignment.Center).padding(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            "Virtual Mouse Trackpad",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "Slide to move cursor (${(cursorNormX * 1920).toInt()}, ${(cursorNormY * 1080).toInt()}) • Tap to Left-Click on TV",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = extended.glowStart
+                                        )
+                                    }
                                 }
-                                .testTag("remote_touchpad"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Swipe to navigate • Tap to select", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // Dedicated Scroll Strip on Right Edge
+                                Column(
+                                    modifier = Modifier
+                                        .width(52.dp)
+                                        .height(215.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PAGE_UP, "SCROLL_UP") },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Scroll Up")
+                                    }
+                                    Text("SCRL", style = MaterialTheme.typography.labelSmall)
+                                    FilledTonalIconButton(
+                                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PAGE_DOWN, "SCROLL_DOWN") },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Scroll Down")
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onAirMouseTap(cursorNormX, cursorNormY) },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Left Click (${(cursorNormX * 1920).toInt()}, ${(cursorNormY * 1080).toInt()})") }
+                                OutlinedButton(
+                                    onClick = { tapKey(AdbKeyEvents.KEYCODE_MENU, "CONTEXT_MENU") },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Right / Menu") }
+                            }
                         }
                     }
 
                     RemoteInputMode.AIR_MOUSE -> {
-                        var lastTapText by remember { mutableStateOf("Tap anywhere on this 16:9 screen map to click sideloaded phone apps on TV!") }
+                        var lastTapText by remember { mutableStateOf("Tap anywhere on this 16:9 screen map to click Chrome or sideloaded apps on TV!") }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(16f / 9f)
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(Color(0xFF0A111D))
+                                .border(1.dp, extended.glowStart.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                                 .pointerInput(Unit) {
                                     detectTapGestures { offset ->
                                         val nx = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                                         val ny = (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                                        cursorNormX = nx
+                                        cursorNormY = ny
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onAirMouseTap(nx, ny)
-                                        lastTapText = "Tapped TV at (${(nx * 1920).toInt()}, ${(ny * 1080).toInt()})"
+                                        lastTapText = "Clicked TV at (${(nx * 1920).toInt()}, ${(ny * 1080).toInt()})"
                                     }
                                 }
                                 .testTag("remote_airmouse_pad"),
@@ -457,6 +492,47 @@ fun RemoteScreen(
                                 color = extended.glowStart,
                                 modifier = Modifier.padding(16.dp)
                             )
+                        }
+                    }
+
+                    RemoteInputMode.GAMEPAD -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Top Bumpers: L1 | SELECT | START | R1
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_L1, "L1") }) { Text("L1", fontWeight = FontWeight.Bold) }
+                                OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_SELECT, "SELECT") }) { Text("SELECT") }
+                                OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_START, "START") }) { Text("START") }
+                                FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_R1, "R1") }) { Text("R1", fontWeight = FontWeight.Bold) }
+                            }
+                            // Left D-Pad + Right A/B/X/Y Cluster
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_UP, "UP") }) { Text("▲") }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_LEFT, "LEFT") }) { Text("◀") }
+                                        FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_RIGHT, "RIGHT") }) { Text("▶") }
+                                    }
+                                    FilledTonalButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_DPAD_DOWN, "DOWN") }) { Text("▼") }
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Button(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_Y, "Y") }) { Text("Y", fontWeight = FontWeight.ExtraBold) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_X, "X") }) { Text("X", fontWeight = FontWeight.ExtraBold) }
+                                        Button(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_B, "B") }) { Text("B", fontWeight = FontWeight.ExtraBold) }
+                                    }
+                                    Button(onClick = { tapKey(AdbKeyEvents.KEYCODE_BUTTON_A, "A") }) { Text("A", fontWeight = FontWeight.ExtraBold) }
+                                }
+                            }
                         }
                     }
                 }
@@ -500,6 +576,7 @@ fun RemoteScreen(
 
                 Spacer(Modifier.height(10.dp))
 
+                // Media Transport + Channel Up/Down/Guide Bar
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     FilledTonalIconButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_REWIND, "REW") }, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.FastRewind, contentDescription = "Rewind")
@@ -515,14 +592,67 @@ fun RemoteScreen(
                     }
                 }
 
+                Spacer(Modifier.height(8.dp))
+
+                // Set-Top Box Color Buttons (Red, Green, Yellow, Blue) + Channel Up/Down/Guide
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PROG_RED, "RED") },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFDC2626),
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    ) { Box(contentAlignment = Alignment.Center) { Text("RED", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) } }
+                    Surface(
+                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PROG_GREEN, "GREEN") },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF16A34A),
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    ) { Box(contentAlignment = Alignment.Center) { Text("GRN", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) } }
+                    Surface(
+                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PROG_YELLOW, "YELLOW") },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFD97706),
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    ) { Box(contentAlignment = Alignment.Center) { Text("YLW", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) } }
+                    Surface(
+                        onClick = { tapKey(AdbKeyEvents.KEYCODE_PROG_BLUE, "BLUE") },
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFF2563EB),
+                        modifier = Modifier.weight(1f).height(36.dp)
+                    ) { Box(contentAlignment = Alignment.Center) { Text("BLU", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) } }
+                }
+
                 Spacer(Modifier.height(10.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_1, "HDMI1") }) { Text("HDMI 1") }
-                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_2, "HDMI2") }) { Text("HDMI 2") }
-                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_INPUT_HDMI_3, "HDMI3") }) { Text("HDMI 3") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_CHANNEL_UP, "CH+") }) { Text("CH +") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_CHANNEL_DOWN, "CH-") }) { Text("CH -") }
+                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_GUIDE, "GUIDE") }) { Text("TV Guide") }
+                    OutlinedButton(onClick = { onSwitchHardwareInput("hdmi1") }) { Text("HDMI 1") }
+                    OutlinedButton(onClick = { onSwitchHardwareInput("hdmi2") }) { Text("HDMI 2") }
+                    OutlinedButton(onClick = { onSwitchHardwareInput("hdmi3") }) { Text("HDMI 3") }
                     OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_MEDIA_AUDIO_TRACK, "AUDIO") }) { Text("Audio Track") }
-                    OutlinedButton(onClick = { tapKey(AdbKeyEvents.KEYCODE_TV_ZOOM_MODE, "ASPECT") }) { Text("Aspect") }
                     OutlinedButton(onClick = { showWolDialog = true }) { Text("Wake-on-LAN") }
+                }
+            }
+        }
+
+        // 1-Tap Smart Remote Macros + Screen Recorder + TV Alert Banner
+        item {
+            CartoonPopCard {
+                Text("1-Tap Smart Remote Macros & Capture", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { onRunMacro("movie_night") }) { Text("🎬 Movie Night") }
+                    FilledTonalButton(onClick = { onRunMacro("gaming_mode") }) { Text("🎮 Gaming HDMI 2") }
+                    FilledTonalButton(onClick = { onRunMacro("turbo_clean") }) { Text("⚡ Turbo Boost") }
+                    FilledTonalButton(onClick = { onRunMacro("bedtime") }) { Text("🌙 Sleep Timer") }
+                    OutlinedButton(onClick = onRecordTvClip) { Text("⏺ Record 10s TV Clip") }
+                    OutlinedButton(onClick = { onSendTvAlertToast("Find My Remote Alert", "Phone pinged your TV screen!") }) {
+                        Text("🔔 Ping TV Screen")
+                    }
                 }
             }
         }
@@ -546,6 +676,55 @@ fun RemoteScreen(
                                 ) { Text("$digit", fontWeight = FontWeight.Bold) }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Cast Any YouTube / Web URL + Direct Package Launcher
+        item {
+            CartoonPopCard(contentPadding = 12.dp) {
+                Text("Beam Web / YouTube Link or Package to TV", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = urlCastInput,
+                        onValueChange = { urlCastInput = it },
+                        placeholder = { Text("https://youtu.be/... or website link") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (urlCastInput.isNotBlank()) {
+                                onCastUrlToTv(urlCastInput.trim())
+                                urlCastInput = ""
+                            }
+                        }
+                    ) {
+                        Text("Beam")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = packageLaunchInput,
+                        onValueChange = { packageLaunchInput = it },
+                        placeholder = { Text("com.google.android.youtube.tv") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("remote_launch_pkg_input")
+                    )
+                    Button(
+                        onClick = {
+                            val pkg = packageLaunchInput.trim()
+                            if (pkg.isNotBlank()) {
+                                onLaunchTvApp(pkg)
+                                packageLaunchInput = ""
+                            }
+                        },
+                        modifier = Modifier.testTag("remote_launch_pkg_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Launch package", modifier = Modifier.size(18.dp))
                     }
                 }
             }

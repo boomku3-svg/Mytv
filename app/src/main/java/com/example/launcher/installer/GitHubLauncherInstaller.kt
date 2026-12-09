@@ -176,6 +176,9 @@ class GitHubLauncherInstaller(
     companion object {
         const val DEFAULT_REPO_URL = "https://github.com/gathin23/cleanyourtv"
         const val REMOTE_TEMP_LAUNCHER_APK = "/data/local/tmp/cleanyourtv_launcher.apk"
+        val NON_TV_PHONE_CONTROLLER_PACKAGES = setOf(
+            "tv.cleanyour.app"
+        )
 
         fun parseOwnerRepo(rawUrl: String): Pair<String, String>? {
             val cleaned = rawUrl.trim()
@@ -377,13 +380,19 @@ class GitHubLauncherInstaller(
             "Pick a compiled launcher .apk file or run with built-in Apple TV-style launcher."
         }
 
+        val isPhoneOnlyRelease = releaseApk != null && (
+            ownerRepo.equals("udhaykumarbala/cleanyourtv-app", ignoreCase = true) ||
+                (manifestPath != null && !hasHome)
+            )
         val summary = when {
+            isPhoneOnlyRelease ->
+                "Note: ${releaseApk!!.name} in $ownerRepo is a phone controller app (HOME=false, LEANBACK=$hasLeanback) — My TV will skip it and install Built-In Glass Dynamic TV Home."
             releaseApk != null ->
-                "Ready: Prebuilt APK ${releaseApk!!.name} (${releaseApk!!.sizeBytes / 1024} KB) found in $ownerRepo Releases."
+                "Ready: Prebuilt TV APK ${releaseApk!!.name} (${releaseApk!!.sizeBytes / 1024} KB) found in $ownerRepo Releases."
             isGradle ->
-                "Source Gradle project ($gradlePath, appId=${detectedAppId ?: "unknown"}, HOME=$hasHome, LEANBACK=$hasLeanback). No prebuilt .apk in Releases — pick a built .apk or run with upgraded Built-In TV Launcher."
+                "Source Gradle project ($gradlePath, appId=${detectedAppId ?: "unknown"}, HOME=$hasHome, LEANBACK=$hasLeanback). No prebuilt .apk in Releases — pick a built .apk or run with upgraded Built-In Glass TV Home."
             else ->
-                "Repo $ownerRepo has no prebuilt .apk release — will apply repo debloat/clean rules + upgraded Built-In TV Launcher (or pick a local .apk)."
+                "Repo $ownerRepo has no prebuilt .apk release — will apply repo debloat/clean rules + upgraded Built-In Glass TV Home (or pick a local .apk)."
         }
 
         GitHubRepoInspection(
@@ -453,9 +462,20 @@ class GitHubLauncherInstaller(
             )
         }
 
-        // Priority 2: Prebuilt GitHub Release APK asset (strictly for ADB push to remote TV)
+        // Priority 2: Prebuilt GitHub Release APK asset — ONLY if it is an actual TV Home Launcher (not a phone-only app!)
         val releaseAsset = inspection?.releaseApk
-        if (releaseAsset != null) {
+        val skipNonTvReleaseApk = releaseAsset != null && (
+            inspection.ownerRepo.equals("udhaykumarbala/cleanyourtv-app", ignoreCase = true) ||
+                (inspection.manifestPath != null && !inspection.hasHomeIntent)
+            )
+        if (skipNonTvReleaseApk && releaseAsset != null) {
+            onLog(
+                "Auto-Fix Non-TV APK",
+                "Skipped ${releaseAsset.name} from ${inspection!!.ownerRepo} (HOME=false, LEANBACK=${inspection.hasLeanbackLauncherIntent} — phone controller app, not a TV Home launcher). Switching to Built-In Glass Dynamic TV Home!",
+                false,
+                0
+            )
+        } else if (releaseAsset != null) {
             onProgress("Downloading ${releaseAsset.name} from GitHub Releases...", 0.10f)
             val tempFile = File(context.cacheDir, "github_tv_launcher_${System.currentTimeMillis()}.apk")
             val dlRes = runCatching {
@@ -493,7 +513,15 @@ class GitHubLauncherInstaller(
             }
             if (dlRes.isSuccess) {
                 val parsed = verifyApkFile(tempFile)
-                if (parsed != null) {
+                if (parsed != null && parsed.first.lowercase() in NON_TV_PHONE_CONTROLLER_PACKAGES) {
+                    tempFile.delete()
+                    onLog(
+                        "Auto-Fix Non-TV APK",
+                        "Downloaded ${releaseAsset.name} is phone controller package ${parsed.first} (not a TV Home launcher) — switching to Built-In Glass Dynamic TV Home!",
+                        false,
+                        0
+                    )
+                } else if (parsed != null) {
                     onLog(
                         "GitHub APK Verified",
                         "Downloaded ${releaseAsset.name} -> package=${parsed.first} (v${parsed.second ?: "?"})",
@@ -520,9 +548,9 @@ class GitHubLauncherInstaller(
             }
         }
 
-        // Priority 3: Upgraded built-in dual-mode TV Launcher fallback (supports both single APK and App Bundle split APKs!)
+        // Priority 3: Upgraded built-in dual-mode Glass Dynamic TV Launcher fallback (supports both single APK and App Bundle split APKs!)
         if (!allowBuiltinFallback) {
-            return@withContext Result.failure(IllegalStateException("No prebuilt GitHub Release APK or local APK available."))
+            return@withContext Result.failure(IllegalStateException("No prebuilt GitHub Release TV Launcher APK or local APK available."))
         }
         val selfApk = File(context.applicationInfo.sourceDir)
         if (!selfApk.exists() || selfApk.length() < 10_000L) {
@@ -537,7 +565,7 @@ class GitHubLauncherInstaller(
         val splitInfo = if (splitFiles.isNotEmpty()) " (+${splitFiles.size} split APKs)" else " (${selfApk.length() / 1024} KB)"
         onLog(
             "Launcher Source",
-            "No prebuilt .apk in ${inspection?.ownerRepo ?: "repo"} Releases — verified Built-In Apple TV Launcher (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
+            "Verified Built-In Glass Dynamic TV Home (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
             false,
             0
         )
@@ -546,12 +574,111 @@ class GitHubLauncherInstaller(
                 sourceKind = LauncherApkSourceKind.BUILTIN_TV_LAUNCHER,
                 apkFile = selfApk,
                 packageName = verifiedSelf.first,
-                displayLabel = "My TV Home (Apple TV Style)",
+                displayLabel = "My TV Glass Dynamic Home",
                 versionName = verifiedSelf.second,
                 isTemporaryCacheFile = false,
                 splitApkFiles = splitFiles
             )
         )
+    }
+
+    /**
+     * Safely removes stray non-TV phone controller APKs (such as `tv.cleanyour.app`)
+     * that were mistakenly pushed onto the TV during an earlier run.
+     */
+    suspend fun cleanupNonTvPhoneApks(
+        onLog: (tag: String, msg: String, isError: Boolean, exitCode: Int?) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        var removedCount = 0
+        for (pkg in NON_TV_PHONE_CONTROLLER_PACKAGES) {
+            if (DebloatCatalog.isCoreOsPackage(pkg)) continue
+            val check = adbClient.shellWithExitCode("pm list packages $pkg")
+            val present = check.output.lineSequence()
+                .map { it.trim().removePrefix("package:") }
+                .any { it.equals(pkg, ignoreCase = true) }
+            if (present) {
+                var unRes = adbClient.shellWithExitCode("pm uninstall $pkg", timeoutMs = 25_000)
+                val ok = unRes.exitCode == 0 && unRes.output.contains("Success", ignoreCase = true)
+                if (!ok) {
+                    unRes = adbClient.shellWithExitCode("pm uninstall --user 0 $pkg", timeoutMs = 25_000)
+                }
+                val finalOk = unRes.exitCode == 0 && unRes.output.contains("Success", ignoreCase = true)
+                if (finalOk) removedCount++
+                onLog(
+                    "Auto-Fix Cleanup ($pkg)",
+                    if (finalOk) "Removed non-TV phone controller APK $pkg from TV cleanly (exit=0)"
+                    else "Could not remove $pkg (${unRes.formatRawDiagnostics()})",
+                    !finalOk,
+                    unRes.exitCode
+                )
+            }
+        }
+        removedCount
+    }
+
+    /**
+     * Assigns default Home via both `cmd package set-home-activity` and Android 10+ `cmd role add-role-holder`.
+     */
+    suspend fun applyAuthoritativeHomeRole(
+        packageName: String,
+        componentName: String?,
+        onLog: (tag: String, msg: String, isError: Boolean, exitCode: Int?) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        if (!componentName.isNullOrBlank()) {
+            var setRes = adbClient.shellWithExitCode("cmd package set-home-activity --user 0 $componentName")
+            if (!setRes.success) {
+                setRes = adbClient.shellWithExitCode("cmd package set-home-activity $componentName")
+            }
+            onLog(
+                "cmd package set-home-activity $componentName",
+                setRes.formatRawDiagnostics(),
+                !setRes.success,
+                setRes.exitCode
+            )
+        }
+        val roleRes = adbClient.shellWithExitCode("cmd role add-role-holder --user 0 android.app.role.HOME $packageName")
+        onLog(
+            "cmd role add-role-holder HOME $packageName",
+            roleRes.output.ifBlank { "exit=${roleRes.exitCode}" },
+            false,
+            roleRes.exitCode
+        )
+    }
+
+    /**
+     * Finds the prior default Home launcher and ALL currently enabled competing CATEGORY_HOME launchers
+     * (covering both OEM stock launchers and third-party launchers such as `com.gathin.tvhome`).
+     */
+    suspend fun findEnabledCompetingHomeLaunchers(targetPkg: String): Pair<String?, List<String>> = withContext(Dispatchers.IO) {
+        val defaultRes = adbClient.shellWithExitCode("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        val priorDefaultPkg = defaultRes.output.lineSequence()
+            .map { it.trim() }
+            .lastOrNull { it.contains("/") }
+            ?.substringBefore("/")
+            ?.takeIf { it.isNotBlank() && !it.equals(targetPkg, ignoreCase = true) && !DebloatCatalog.isCoreOsPackage(it) }
+
+        val queryRes = adbClient.shellWithExitCode("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME")
+        val queriedHomePkgs = queryRes.output.lineSequence()
+            .map { it.trim() }
+            .filter { it.contains("/") && !it.startsWith("priority=") }
+            .map { it.substringBefore("/") }
+            .filter { it.isNotBlank() && !it.equals(targetPkg, ignoreCase = true) && !DebloatCatalog.isCoreOsPackage(it) }
+            .toSet()
+
+        val enabledPkgs = adbClient.shellWithExitCode("pm list packages -e").output
+            .lineSequence()
+            .map { it.trim().removePrefix("package:") }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        val knownCompeting = (DebloatCatalog.STOCK_LAUNCHER_PACKAGES + "com.gathin.tvhome")
+            .filter { it in enabledPkgs && !it.equals(targetPkg, ignoreCase = true) && !DebloatCatalog.isCoreOsPackage(it) }
+
+        val allCompeting = (queriedHomePkgs.filter { it in enabledPkgs } + knownCompeting).distinct()
+        val preferredRestoreTarget = priorDefaultPkg
+            ?: DebloatCatalog.STOCK_LAUNCHER_PACKAGES.firstOrNull { it in allCompeting }
+            ?: allCompeting.firstOrNull()
+        preferredRestoreTarget to allCompeting
     }
 
     /**
@@ -915,19 +1042,14 @@ class GitHubLauncherInstaller(
                 }
             }
 
-            // 5. Resolve real HOME / LEANBACK component and set default Home
+            // 5. Resolve real HOME / LEANBACK component and set authoritative default Home (PackageManager + RoleManager)
             onProgress("Setting $targetPkg as default Home launcher...", 0.78f)
+            val (priorHomeLauncher, competingHomeLaunchers) = findEnabledCompetingHomeLaunchers(targetPkg)
             val resolvedHome = resolveHomeComponentForPackage(targetPkg)
                 ?: if (isBuiltIn) SafeDebloatEngine.MYTV_LAUNCHER_COMPONENT else null
 
             if (resolvedHome != null) {
-                val setHomeRes = adbClient.shellWithExitCode("cmd package set-home-activity $resolvedHome")
-                onLog(
-                    "cmd package set-home-activity $resolvedHome",
-                    setHomeRes.formatRawDiagnostics(),
-                    !setHomeRes.success,
-                    setHomeRes.exitCode
-                )
+                applyAuthoritativeHomeRole(targetPkg, resolvedHome, onLog)
             } else {
                 onLog(
                     "Resolve Home Activity",
@@ -991,44 +1113,40 @@ class GitHubLauncherInstaller(
                 if (verifiedForeground) 0 else 1
             )
 
-            // Detect enabled stock launcher
-            val enabledPkgs = adbClient.shellWithExitCode("pm list packages -e").output
-                .lineSequence()
-                .map { it.trim().removePrefix("package:") }
-                .filter { it.isNotBlank() }
-                .toSet()
-            val detectedStock = DebloatCatalog.STOCK_LAUNCHER_PACKAGES
-                .firstOrNull { it in enabledPkgs && !it.equals(targetPkg, ignoreCase = true) }
-
-            // 7. Safely disable stock launcher ONLY AFTER package + foreground verification succeeded!
-            var disabledStock: String? = null
-            if (disableStockAfterVerify && verifiedForeground && detectedStock != null) {
-                onProgress("Switching Home permanently (disabling stock $detectedStock)...", 0.94f)
-                val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $detectedStock")
-                val disOk = disRes.exitCode == 0 && (
-                    disRes.output.contains("disabled-user", ignoreCase = true) ||
-                        disRes.output.contains("new state", ignoreCase = true)
+            // 7. Safely disable competing enabled Home launchers (OEM stock + third-party like com.gathin.tvhome)
+            //    ONLY AFTER package + foreground verification succeeded!
+            val detectedStock = priorHomeLauncher
+            val disabledCompeting = mutableListOf<String>()
+            if (disableStockAfterVerify && verifiedForeground && competingHomeLaunchers.isNotEmpty()) {
+                for (competingPkg in competingHomeLaunchers) {
+                    onProgress("Switching Home permanently (pausing $competingPkg)...", 0.94f)
+                    val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $competingPkg")
+                    val disOk = disRes.exitCode == 0 && (
+                        disRes.output.contains("disabled-user", ignoreCase = true) ||
+                            disRes.output.contains("new state", ignoreCase = true)
+                        )
+                    onLog(
+                        "pm disable-user --user 0 $competingPkg",
+                        disRes.formatRawDiagnostics(),
+                        !disOk,
+                        disRes.exitCode
                     )
-                onLog(
-                    "pm disable-user --user 0 $detectedStock",
-                    disRes.formatRawDiagnostics(),
-                    !disOk,
-                    disRes.exitCode
-                )
-                if (disOk) {
-                    disabledStock = detectedStock
-                    if (resolvedHome != null) {
-                        adbClient.shellWithExitCode("cmd package set-home-activity $resolvedHome")
+                    if (disOk) {
+                        disabledCompeting.add(competingPkg)
                     }
+                }
+                if (resolvedHome != null) {
+                    applyAuthoritativeHomeRole(targetPkg, resolvedHome, onLog)
                 }
             } else if (disableStockAfterVerify && !verifiedForeground && detectedStock != null) {
                 onLog(
                     "Safety Guard",
-                    "Skipped disabling stock launcher ($detectedStock) because $targetPkg was not verified in TV foreground.",
+                    "Skipped disabling existing Home launcher ($detectedStock) because $targetPkg was not verified in TV foreground.",
                     true,
                     1
                 )
             }
+            val disabledStock: String? = disabledCompeting.firstOrNull()
 
             onProgress(
                 if (verifiedForeground) "${acquired.displayLabel} is live on your TV!" else "Installed $targetPkg (foreground check failed)",
@@ -1111,7 +1229,8 @@ class GitHubLauncherInstaller(
         comps.map { comp ->
             val pkg = comp.substringBefore("/")
             val label = when {
-                pkg == SafeDebloatEngine.MYTV_PACKAGE_NAME -> "My TV Home"
+                pkg == SafeDebloatEngine.MYTV_PACKAGE_NAME -> "My TV Glass Home"
+                pkg.equals("com.gathin.tvhome", ignoreCase = true) -> "CleanYourTV Home"
                 pkg.contains("projectivy", true) -> "Projectivy Launcher"
                 pkg.contains("wolf", true) -> "Wolf Launcher"
                 pkg.contains("flauncher", true) -> "FLauncher"
@@ -1138,11 +1257,8 @@ class GitHubLauncherInstaller(
         launcher: InstalledLauncherInfo,
         onLog: (String, String, Boolean, Int?) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        if (launcher.isStockLauncher) {
-            adbClient.shellWithExitCode("pm enable ${launcher.packageName}")
-        }
-        val setRes = adbClient.shellWithExitCode("cmd package set-home-activity ${launcher.componentName}")
-        onLog("cmd package set-home-activity ${launcher.componentName}", setRes.output.ifBlank { "OK" }, !setRes.success, setRes.exitCode)
+        adbClient.shellWithExitCode("pm enable ${launcher.packageName}")
+        applyAuthoritativeHomeRole(launcher.packageName, launcher.componentName, onLog)
 
         val startCmd = "am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n ${launcher.componentName}"
         val startRes = adbClient.shellWithExitCode(startCmd)
