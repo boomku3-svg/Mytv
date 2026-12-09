@@ -10,10 +10,16 @@ import com.example.data.model.AiChatMessage
 import com.example.data.model.AuditFinding
 import com.example.data.model.BoostSessionRecord
 import com.example.data.model.DiscoveredTv
+import com.example.data.model.InstalledLauncherInfo
 import com.example.data.model.InstalledTvApp
+import com.example.data.model.NetworkPosture
 import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.TvBrand
 import com.example.data.model.TvHardwareTelemetry
+import com.example.data.model.TvHealthSnapshot
+import com.example.ext.AutomationRecipe
+import com.example.ext.MultiTvBatchItemResult
+import com.example.launcher.installer.GitHubRepoInspection
 
 enum class ConnectionStatus {
     DISCONNECTED,
@@ -39,6 +45,7 @@ data class TransferState(
 
 data class MainUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val networkPosture: NetworkPosture = NetworkPosture.WIFI,
     val isWifiConnected: Boolean = true,
     val connectedTvName: String = "",
     val connectedTvIp: String = "",
@@ -62,6 +69,11 @@ data class MainUiState(
     val latestBoostSession: BoostSessionRecord? = null,
     val boostHistory: List<BoostSessionRecord> = emptyList(),
     val lastLauncherResult: LauncherTakeoverResult? = null,
+    val repoInspection: GitHubRepoInspection? = null,
+    val isInspectingRepo: Boolean = false,
+    val selectedLocalLauncherApkName: String? = null,
+    val installedLaunchers: List<InstalledLauncherInfo> = emptyList(),
+    val activeLauncherPackage: String? = null,
     val wifiTrapWarningVisible: Boolean = false,
     val showUsbPowerWarning: Boolean = true,
     val auditFindings: List<AuditFinding> = emptyList(),
@@ -73,8 +85,12 @@ data class MainUiState(
     val remoteInputMode: RemoteInputMode = RemoteInputMode.DPAD,
     val transferState: TransferState = TransferState(),
     val telemetry: TvHardwareTelemetry = TvHardwareTelemetry(),
+    val healthHistory: List<TvHealthSnapshot> = emptyList(),
     val isLoadingTelemetry: Boolean = false,
     val activeDnsPreset: PrivateDnsPreset = PrivateDnsPreset.OFF,
+    val pendingRecipeConfirmation: AutomationRecipe? = null,
+    val multiTvBatchResults: List<MultiTvBatchItemResult> = emptyList(),
+    val isRunningMultiTvCheck: Boolean = false,
     val liveMirrorFrameBytes: ByteArray? = null,
     val liveMirrorPaused: Boolean = false,
     val liveMirrorUpdatedAt: String = "",

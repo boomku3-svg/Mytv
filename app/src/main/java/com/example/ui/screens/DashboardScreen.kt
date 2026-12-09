@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.FolderCopy
@@ -66,10 +67,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.SavedTvEntity
+import com.example.data.model.NetworkPosture
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.ui.components.CartoonPopCard
 import com.example.ui.components.GuidedThreeStepStepper
@@ -121,14 +126,17 @@ fun DashboardScreen(
     onStartAllClean: () -> Unit,
     onLaunchTvPreview: () -> Unit,
     onLaunchTvApp: (String) -> Unit,
+    onRunMultiTvCheck: () -> Unit,
     onClearLogs: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
     var manualIp by rememberSaveable { mutableStateOf("") }
     var manualPort by rememberSaveable { mutableStateOf("5555") }
     var showTerminalLogs by rememberSaveable { mutableStateOf(false) }
+    var logFilterMode by rememberSaveable { mutableStateOf("ALL") } // ALL, ERRORS, AUTOFIX
     var showWirelessDialog by rememberSaveable { mutableStateOf(false) }
     val floatY = rememberFloatOffsetDp(amplitudeDp = 3.5f, durationMs = 1700)
 
@@ -286,11 +294,30 @@ fun DashboardScreen(
                             Text(
                                 text = when (uiState.connectionStatus) {
                                     ConnectionStatus.CONNECTED -> "${uiState.connectedTvIp}:${uiState.connectedTvPort} • ${uiState.selectedBrand.shortName}"
-                                    else -> uiState.autoConnectStatus.ifBlank { "Wi-Fi: ${uiState.localWifiIp}" }
+                                    else -> uiState.autoConnectStatus.ifBlank { "${uiState.networkPosture.label}: ${uiState.localWifiIp}" }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Spacer(Modifier.height(4.dp))
+                            val postureColor = when (uiState.networkPosture) {
+                                NetworkPosture.WIFI -> extended.success
+                                NetworkPosture.HOTSPOT -> extended.warning
+                                NetworkPosture.OFFLINE -> extended.danger
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = postureColor.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, postureColor.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "${uiState.networkPosture.label} • ${uiState.localWifiIp.ifBlank { "No IP" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = postureColor,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         if (isConnected) {
                             Surface(
@@ -527,7 +554,31 @@ fun DashboardScreen(
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         TelemetryChip("CPU Temp", if (t.cpuTempC > 0f) "${t.cpuTempC.toInt()}°C" else "Cool", Modifier.weight(1f))
-                        TelemetryChip("Ad-Block DNS", t.activeDnsMode, Modifier.weight(2f))
+                        TelemetryChip("Android OS", if (t.androidVersion.isNotBlank()) "Android ${t.androidVersion} (SDK ${t.sdkInt})" else "Android TV", Modifier.weight(2f))
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        TelemetryChip("Ad-Block DNS", t.activeDnsMode, Modifier.weight(1f))
+                        TelemetryChip("Foreground", t.foregroundActivity.ifBlank { "Unknown" }, Modifier.weight(2f))
+                    }
+                    if (uiState.healthHistory.size >= 2) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Recent Health Snapshots", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(uiState.healthHistory.take(6), key = { it.timestamp + it.freeRamMb }) { snap ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                ) {
+                                    Text(
+                                        text = "${snap.timestamp} • ${snap.freeRamMb}MB • Score ${snap.healthScore}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                     t.lowBatteryAlert?.let { alert ->
                         Spacer(Modifier.height(6.dp))
@@ -586,14 +637,35 @@ fun DashboardScreen(
             }
         }
 
-        // 11. Multi-TV Quick Switcher
+        // 11. Multi-TV Quick Switcher + Reachability Sweep
         if (savedTvs.isNotEmpty()) {
             item {
                 CartoonPopCard {
-                    Text("Multi-TV Quick Switcher", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Multi-TV Quick Switcher (${savedTvs.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        OutlinedButton(
+                            onClick = onRunMultiTvCheck,
+                            enabled = !uiState.isRunningMultiTvCheck,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("multi_tv_sweep_button")
+                        ) {
+                            if (uiState.isRunningMultiTvCheck) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Checking...", style = MaterialTheme.typography.labelSmall)
+                            } else {
+                                Text("Check All", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     savedTvs.forEach { saved ->
                         val active = isConnected && uiState.connectedTvIp == saved.ipAddress
+                        val sweep = uiState.multiTvBatchResults.firstOrNull { it.ipAddress == saved.ipAddress }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -602,7 +674,15 @@ fun DashboardScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(saved.friendlyName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                                Text("${saved.ipAddress}:${saved.port}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "${saved.ipAddress}:${saved.port}" + (sweep?.let { " • ${it.summary}" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = when {
+                                        sweep == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        sweep.reachable -> extended.success
+                                        else -> extended.danger
+                                    }
+                                )
                             }
                             if (active) {
                                 Text("Active", style = MaterialTheme.typography.labelMedium, color = extended.success, fontWeight = FontWeight.Bold)
@@ -663,7 +743,7 @@ fun DashboardScreen(
             }
         }
 
-        // 13. Live ADB Activity Console
+        // 13. Structured Live ADB Activity Console (Filters + Exit Codes + Copy)
         item {
             CartoonPopCard {
                 Row(
@@ -675,8 +755,20 @@ fun DashboardScreen(
                         Icon(Icons.Filled.Terminal, contentDescription = null, tint = extended.glowStart, modifier = Modifier.size(18.dp))
                         Text("Live ADB Log (${uiState.adbLogs.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     }
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (uiState.adbLogs.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val text = uiState.adbLogs.joinToString("\n") { log ->
+                                        val code = log.exitCode?.let { " [exit=$it]" } ?: ""
+                                        "[${log.timestamp}]$code ${log.command} -> ${log.output}"
+                                    }
+                                    clipboard.setText(AnnotatedString(text))
+                                },
+                                modifier = Modifier.size(34.dp).testTag("dashboard_copy_logs_btn")
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy ADB logs", modifier = Modifier.size(16.dp))
+                            }
                             TextButton(onClick = onClearLogs) { Text("Clear") }
                         }
                         TextButton(onClick = { showTerminalLogs = !showTerminalLogs }) {
@@ -685,27 +777,53 @@ fun DashboardScreen(
                     }
                 }
                 AnimatedVisibility(visible = showTerminalLogs) {
+                    val displayedLogs = uiState.adbLogs.filter { log ->
+                        when (logFilterMode) {
+                            "ERRORS" -> log.isError || (log.exitCode != null && log.exitCode != 0)
+                            "AUTOFIX" -> log.isAutoFix
+                            else -> true
+                        }
+                    }
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF070B12))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (uiState.adbLogs.isEmpty()) {
-                            Text("No ADB commands yet.", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8CA0BC))
-                        } else {
-                            uiState.adbLogs.take(12).forEach { log ->
-                                Text(
-                                    text = "[${log.timestamp}] ${log.command} → ${log.output}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (log.isError) extended.danger else extended.success,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("ALL" to "All", "ERRORS" to "Errors", "AUTOFIX" to "Auto-Fix").forEach { (id, label) ->
+                                FilterChip(
+                                    selected = logFilterMode == id,
+                                    onClick = { logFilterMode = id },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                                 )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF070B12))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (displayedLogs.isEmpty()) {
+                                Text("No matching ADB logs yet.", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.bodySmall, color = Color(0xFF8CA0BC))
+                            } else {
+                                displayedLogs.take(20).forEach { log ->
+                                    val codeTag = log.exitCode?.let { " [exit=$it]" } ?: ""
+                                    val color = when {
+                                        log.isAutoFix -> Color(0xFFE7C77E)
+                                        log.isError || (log.exitCode != null && log.exitCode != 0) -> extended.danger
+                                        else -> extended.success
+                                    }
+                                    Text(
+                                        text = "[${log.timestamp}]$codeTag ${log.command} → ${log.output}",
+                                        fontFamily = JetBrainsMonoFamily,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = color,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

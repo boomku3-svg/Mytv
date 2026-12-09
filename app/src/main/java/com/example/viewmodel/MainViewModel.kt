@@ -22,11 +22,14 @@ import com.example.adb.CleanYourTvEngine
 import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
 import com.example.adb.TvProToolbox
+import com.example.adb.connection.TvConnectionManager
 import com.example.ai.AiTvAction
 import com.example.ai.AiTvAutoPilot
 import com.example.ai.AiWallpaperGenerator
 import com.example.ai.AiWallpaperUiState
 import com.example.ai.ensureFirebaseInitialized
+import com.example.apps.packages.TvPackageManagerService
+import com.example.backup.restore.TvBackupRestoreService
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.MyTvDatabase
 import com.example.data.local.PendingRestoreTaskEntity
@@ -41,6 +44,7 @@ import com.example.data.model.BootTarget
 import com.example.data.model.DebloatCategory
 import com.example.data.model.DebloatPackageRule
 import com.example.data.model.DiscoveredTv
+import com.example.data.model.InstalledLauncherInfo
 import com.example.data.model.InstalledTvApp
 import com.example.data.model.PrivateDnsPreset
 import com.example.data.model.SurfaceMode
@@ -48,6 +52,13 @@ import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvAppSortOrder
 import com.example.data.model.TvBrand
 import com.example.data.model.TvLauncherStyle
+import com.example.ext.DefaultAutomationRecipeEngine
+import com.example.ext.DefaultMultiTvBatchRunner
+import com.example.ext.MultiTvBatchItemResult
+import com.example.ext.TvHealthHistoryStore
+import com.example.launcher.installer.GitHubLauncherInstaller
+import com.example.profiles.export.TvProfileExportService
+import com.example.remote.input.TvRemoteInputService
 import com.example.ui.theme.ThemeCatalog
 import com.example.ui.theme.TvLauncherLook
 import com.example.ui.theme.WallpaperCatalog
@@ -66,6 +77,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -84,9 +97,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val networkDiscovery = TvNetworkDiscovery(application)
     private val debloatEngine = SafeDebloatEngine(application, adbClient, tvRepository, preferencesRepository)
     private val proToolbox = TvProToolbox(application, adbClient, preferencesRepository)
-    private val cleanYourTvEngine = CleanYourTvEngine(application, adbClient, debloatEngine, proToolbox)
+    private val launcherInstaller = GitHubLauncherInstaller(application, adbClient, debloatEngine)
+    private val connectionManager = TvConnectionManager(adbClient, networkDiscovery, proToolbox, launcherInstaller)
+    private val packageManagerService = TvPackageManagerService(adbClient, debloatEngine, proToolbox)
+    private val remoteInputService = TvRemoteInputService(adbClient, proToolbox)
+    private val backupRestoreService = TvBackupRestoreService(debloatEngine)
+    private val profileExportService = TvProfileExportService()
+    private val cleanYourTvEngine = CleanYourTvEngine(application, adbClient, debloatEngine, proToolbox, launcherInstaller)
+    private val multiTvBatchRunner = DefaultMultiTvBatchRunner()
+    val automationRecipeEngine = DefaultAutomationRecipeEngine()
+    private val healthHistoryStore = TvHealthHistoryStore()
     private val aiAutoPilot = AiTvAutoPilot()
     private val aiWallpaperGenerator = AiWallpaperGenerator()
+
+    private var selectedLocalLauncherApkUri: Uri? = null
 
     private val logCounter = AtomicLong(1)
     private val aiMsgCounter = AtomicLong(1)
@@ -127,10 +151,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // so MainActivity draws its first frame immediately without SurfaceSyncGroup timeouts.
         viewModelScope.launch(Dispatchers.IO) {
             ensureFirebaseInitialized(application)
-            val onWifi = networkDiscovery.isWifiConnected()
-            val localIpLabel = networkDiscovery.getConnectionLabel()
+            val (posture, onWifi, localIpLabel) = connectionManager.detectNetworkPosture()
             _uiState.update {
                 it.copy(
+                    networkPosture = posture,
                     localWifiIp = localIpLabel,
                     isWifiConnected = onWifi
                 )
@@ -384,9 +408,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isStatusError = false
                         )
                     }
-                    appendLog("adb connect $cleanIp:$port", "Authorized • ${result.banner}")
+                    appendLog("adb connect $cleanIp:$port", "Authorized • ${result.banner}", exitCode = 0)
                     refreshTvApps()
                     refreshTelemetry()
+                    refreshInstalledLaunchers()
                     if (themeConfig.value.liveMirrorAutoEnabled) {
                         startLiveMirrorLoop()
                     }
@@ -1068,10 +1093,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "Opened URL on TV!"
     }
 
-    fun runMacro(macroId: String) = runProAction("Macro") {
+    fun runMacro(macroId: String) {
+        val recipe = automationRecipeEngine.findRecipe(macroId)
+        if (recipe != null && recipe.requiresConfirmation) {
+            _uiState.update { it.copy(pendingRecipeConfirmation = recipe) }
+            return
+        }
+        executeMacroConfirmed(macroId)
+    }
+
+    fun dismissRecipeConfirmation() {
+        _uiState.update { it.copy(pendingRecipeConfirmation = null) }
+    }
+
+    fun confirmRunAutomationRecipe() {
+        val recipe = _uiState.value.pendingRecipeConfirmation ?: return
+        _uiState.update { it.copy(pendingRecipeConfirmation = null) }
+        executeMacroConfirmed(recipe.id)
+    }
+
+    private fun executeMacroConfirmed(macroId: String) = runProAction("Automation Recipe") {
         val msg = proToolbox.runMacro(macroId, ::appendLog)
         refreshTelemetry()
         msg
+    }
+
+    fun runMultiTvStatusSweep() {
+        val tvs = savedTvs.value
+        if (tvs.isEmpty()) {
+            showBanner("Save at least one TV profile first to run Multi-TV health check.", isError = true)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isRunningMultiTvCheck = true) }
+            val results = multiTvBatchRunner.checkHealthAcrossSavedTvs(tvs) { tv ->
+                val ok = runCatching {
+                    Socket().use { sock ->
+                        sock.connect(InetSocketAddress(tv.ipAddress, tv.port), 1200)
+                        true
+                    }
+                }.getOrDefault(false)
+                MultiTvBatchItemResult(
+                    tvName = tv.friendlyName,
+                    ipAddress = "${tv.ipAddress}:${tv.port}",
+                    reachable = ok,
+                    summary = if (ok) "ADB port reachable" else "Offline / sleeping"
+                )
+            }
+            val onlineCount = results.count { it.reachable }
+            appendLog("Multi-TV Sweep", "$onlineCount/${results.size} saved TV(s) reachable on LAN", exitCode = 0)
+            _uiState.update {
+                it.copy(
+                    isRunningMultiTvCheck = false,
+                    multiTvBatchResults = results,
+                    statusBanner = "Multi-TV Check: $onlineCount of ${results.size} TV(s) reachable.",
+                    isStatusError = false
+                )
+            }
+        }
     }
 
     fun killForegroundApp() = runProAction("Kill Switch") {
@@ -1082,7 +1161,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun injectAirMouseTap(normX: Float, normY: Float) {
         if (!adbClient.isConnected) return
         viewModelScope.launch {
-            proToolbox.injectAirMouseTap(normX, normY, ::appendLog)
+            remoteInputService.injectAirMouseTap(normX, normY) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
             delay(350L)
             if (adbClient.isConnected && !_uiState.value.liveMirrorPaused) {
                 captureSingleMirrorFrame()
@@ -1112,18 +1193,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!adbClient.isConnected) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingTelemetry = true) }
-            val t = proToolbox.collectLiveTelemetry(::appendLog)
-            _uiState.update { it.copy(telemetry = t, isLoadingTelemetry = false) }
+            val tvIp = _uiState.value.connectedTvIp
+            val (telemetry, snapshot) = connectionManager.collectFullDeviceStats(tvIp) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
+            val updatedHistory = healthHistoryStore.record(snapshot)
+            _uiState.update {
+                it.copy(
+                    telemetry = telemetry,
+                    healthHistory = updatedHistory,
+                    isLoadingTelemetry = false
+                )
+            }
         }
     }
 
     fun runCustomAdbShell(command: String) {
         if (!ensureConnected() || command.isBlank()) return
         viewModelScope.launch {
-            val res = adbClient.shell(command.trim())
+            val res = adbClient.shellWithExitCode(command.trim())
             val out = res.output.ifBlank { res.errorMessage ?: "(no output)" }
-            appendLog(command.trim(), out.take(220), !res.success)
-            _uiState.update { it.copy(customShellOutput = "$ $command\n$out") }
+            appendLog(command.trim(), out.take(240), !res.success, exitCode = res.exitCode)
+            _uiState.update { it.copy(customShellOutput = "$ $command [exit=${res.exitCode}]\n$out") }
         }
     }
 
@@ -1141,7 +1232,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { block() }
                 .onSuccess { msg -> showBanner(msg, isError = false) }
                 .onFailure { err ->
-                    appendLog(name, err.message ?: "Error", true)
+                    appendLog(name, err.message ?: "Error", true, exitCode = 1)
                     showBanner(err.message ?: "$name failed", isError = true)
                 }
         }
@@ -1152,10 +1243,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun sendRemoteKey(keyCode: Int, label: String = "KEY_$keyCode") {
         if (!ensureConnected()) return
         viewModelScope.launch {
-            val res = adbClient.shell("input keyevent $keyCode")
-            if (!res.success) showBanner("Remote key failed: ${res.errorMessage}", true)
+            val ok = remoteInputService.sendKey(keyCode, label) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
+            if (!ok) showBanner("Remote key failed — check TV connection", true)
             else {
-                appendLog("input keyevent $keyCode ($label)", "OK")
                 delay(350L)
                 if (adbClient.isConnected && !_uiState.value.liveMirrorPaused) {
                     captureSingleMirrorFrame()
@@ -1164,14 +1256,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendTextToTv(text: String) {
+    fun sendTextToTv(text: String, pressEnterAfter: Boolean = false) {
         if (!ensureConnected()) return
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val escaped = AdbKeyEvents.escapeForInputText(trimmed)
-            val res = adbClient.shell("input text \"$escaped\"")
-            appendLog("input text", if (res.success) "Sent ${trimmed.length} char(s)" else (res.errorMessage ?: "Failed"), !res.success)
+            val (ok, msg) = remoteInputService.sendTextOrClipboard(text, pressEnterAfter) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
+            showBanner(msg, isError = !ok)
         }
     }
 
@@ -1243,21 +1334,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!ensureConnected()) return
         viewModelScope.launch {
             _uiState.update { it.copy(transferState = it.transferState.copy(isTransferring = true, statusMessage = "Installing APK on TV...")) }
-            val ok = if (allowDowngrade) {
-                proToolbox.installDowngradeApk(remoteApkPath, ::appendLog)
-            } else {
-                val res = adbClient.shell("pm install -r \"$remoteApkPath\"")
-                appendLog("pm install -r $remoteApkPath", res.output.ifBlank { res.errorMessage ?: "Done" }, !res.success)
-                res.success && res.output.contains("Success", ignoreCase = true)
-            }
+            val (ok, msg) = packageManagerService.installRemoteApk(
+                remoteApkPath = remoteApkPath,
+                allowDowngrade = allowDowngrade,
+                cleanupTempAfter = true
+            ) { cmd, out, isErr, code -> appendLog(cmd, out, isErr, exitCode = code) }
             _uiState.update {
                 it.copy(
-                    transferState = it.transferState.copy(isTransferring = false, statusMessage = if (ok) "APK installed on TV!" else "Install failed — check logs"),
-                    statusBanner = if (ok) "APK installed on TV!" else "APK install failed",
+                    transferState = it.transferState.copy(isTransferring = false, statusMessage = msg),
+                    statusBanner = msg,
                     isStatusError = !ok
                 )
             }
-            if (ok) refreshTvApps()
+            if (ok) {
+                refreshTvApps()
+                refreshInstalledLaunchers()
+            }
         }
     }
 
@@ -1265,41 +1357,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!adbClient.isConnected) return
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingTvApps = true) }
-            val apps = debloatEngine.fetchInstalledPackages(::appendLog)
+            val apps = packageManagerService.listInstalledApps { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
             _uiState.update { it.copy(installedTvApps = apps, isLoadingTvApps = false) }
         }
     }
 
-    fun launchTvApp(packageName: String) = runProAction("Launch App") {
-        adbClient.shell("monkey -p $packageName -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $packageName 1")
-        "Launched $packageName on TV"
+    fun launchTvApp(packageName: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val (ok, msg) = packageManagerService.launchPackage(packageName) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
+            showBanner(msg, isError = !ok)
+            if (ok) {
+                delay(500L)
+                refreshTelemetry()
+            }
+        }
     }
 
-    fun forceStopTvApp(packageName: String) = runProAction("Force Stop") {
-        adbClient.shell("am force-stop $packageName")
-        "Force-stopped $packageName"
+    fun forceStopTvApp(packageName: String) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val ok = packageManagerService.forceStop(packageName) { cmd, out, isErr, code ->
+                appendLog(cmd, out, isErr, exitCode = code)
+            }
+            showBanner(if (ok) "Force-stopped $packageName" else "Force-stop failed for $packageName", isError = !ok)
+        }
     }
 
     fun toggleTvAppEnabled(app: InstalledTvApp) {
         if (!ensureConnected()) return
-        if (app.isEnabled && DebloatCatalog.isProtectedPackage(app.packageName)) {
-            showBanner("Anti-Brick Shield protects ${app.packageName}.", isError = true)
-            return
-        }
         viewModelScope.launch {
-            val cmd = if (app.isEnabled) "pm disable-user --user 0 ${app.packageName}" else "pm enable ${app.packageName}"
-            val res = adbClient.shell(cmd)
-            appendLog(cmd, res.output, !res.success)
-            showBanner(
-                if (app.isEnabled) "Turned off ${app.label} on TV" else "Turned on ${app.label} on TV",
-                isError = !res.success
-            )
+            val (ok, msg) = packageManagerService.setPackageEnabled(
+                app = app,
+                activeLauncherPkg = _uiState.value.activeLauncherPackage
+            ) { cmd, out, isErr, code -> appendLog(cmd, out, isErr, exitCode = code) }
+            showBanner(msg, isError = !ok)
             refreshTvApps()
         }
     }
 
     fun clearAppCache(packageName: String) = runProAction("Clear Cache") {
-        val ok = proToolbox.clearSingleAppCache(packageName, ::appendLog)
+        val ok = packageManagerService.clearCache(packageName) { cmd, out, isErr, code ->
+            appendLog(cmd, out, isErr, exitCode = code)
+        }
         if (ok) "Cleared cache for $packageName!" else "Trimmed system caches for $packageName"
     }
 
@@ -1354,11 +1458,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- GITHUB REPO TV RUNNER & ALL CLEAN (CLEANYOURTV ENGINE) + 150s SAFETY WATCHDOG ---
+    // --- GITHUB REPO LAUNCHER INSTALLER, INSTALLED LAUNCHER SWITCHER & 150s SAFETY WATCHDOG ---
 
     fun setGithubRepoUrl(url: String) {
         viewModelScope.launch {
             preferencesRepository.setGithubRepoUrl(url)
+        }
+    }
+
+    fun inspectGitHubRepo(repoUrl: String) {
+        val target = repoUrl.trim().ifBlank { CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
+        viewModelScope.launch {
+            preferencesRepository.setGithubRepoUrl(target)
+            _uiState.update { it.copy(isInspectingRepo = true) }
+            val inspection = launcherInstaller.inspectRepository(target) { tag, msg, isErr, code ->
+                appendLog(tag, msg, isErr, exitCode = code)
+            }
+            _uiState.update {
+                it.copy(
+                    isInspectingRepo = false,
+                    repoInspection = inspection,
+                    statusBanner = inspection.summary,
+                    isStatusError = false
+                )
+            }
+        }
+    }
+
+    fun selectLocalLauncherApk(uri: Uri?) {
+        selectedLocalLauncherApkUri = uri
+        val name = uri?.let { resolveFileName(it) }
+        _uiState.update { it.copy(selectedLocalLauncherApkName = name) }
+        if (name != null) {
+            appendLog("Local Launcher APK", "Selected $name for ADB push & install", exitCode = 0)
+            showBanner("Selected local launcher APK: $name — tap Run to install on TV!")
+        }
+    }
+
+    fun refreshInstalledLaunchers() {
+        if (!adbClient.isConnected) return
+        viewModelScope.launch {
+            val launchers = launcherInstaller.listInstalledLaunchers { tag, msg, isErr, code ->
+                appendLog(tag, msg, isErr, exitCode = code)
+            }
+            val defaultPkg = launchers.firstOrNull { it.isDefaultHome }?.packageName
+            _uiState.update {
+                it.copy(
+                    installedLaunchers = launchers,
+                    activeLauncherPackage = defaultPkg ?: it.activeLauncherPackage
+                )
+            }
+        }
+    }
+
+    fun switchToInstalledLauncher(launcher: InstalledLauncherInfo) {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Switching TV Home to ${launcher.label}...", busyProgress = 0.4f) }
+            val ok = launcherInstaller.switchToInstalledLauncher(launcher) { tag, msg, isErr, code ->
+                appendLog(tag, msg, isErr, exitCode = code)
+            }
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    busyMessage = "",
+                    busyProgress = 0f,
+                    activeLauncherPackage = if (ok) launcher.packageName else it.activeLauncherPackage,
+                    statusBanner = if (ok) "Switched TV Home to ${launcher.label} (${launcher.packageName})!" else "Could not verify ${launcher.label} in foreground — check Live ADB Logs.",
+                    isStatusError = !ok
+                )
+            }
+            refreshInstalledLaunchers()
+            refreshTelemetry()
+            if (ok) {
+                delay(400L)
+                captureSingleMirrorFrame()
+            }
         }
     }
 
@@ -1374,7 +1549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         allCleanJob = viewModelScope.launch {
             preferencesRepository.setGithubRepoUrl(activeRepoUrl)
             val parsedLabel = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
-                ?.let { "${it.first}/${it.second}" } ?: "Gathin23/cleanyourtv"
+                ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
 
             // Auto-reconnect to last saved TV if currently disconnected
             if (!adbClient.isConnected) {
@@ -1400,9 +1575,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 appendAllCleanLog("Auto-Reconnect", "Connecting to saved TV ${lastTv.ipAddress}:${lastTv.port}...")
                 val rec = adbClient.connect(lastTv.ipAddress, lastTv.port) {}
                 if (rec !is AdbConnectResult.Connected) {
-                    appendAllCleanLog("Connection Error", "Could not reconnect to ${lastTv.ipAddress}. Connect manually from Home.", isError = true)
+                    val failMsg = "Could not reconnect to ${lastTv.ipAddress}:${lastTv.port}. Connect manually from Home."
+                    appendAllCleanLog("Connection Error", failMsg, isError = true, exitCode = -1)
                     _uiState.update { s ->
-                        s.copy(allCleanState = s.allCleanState.copy(isRunning = false, currentStepTitle = "TV unreachable — connect from Home"))
+                        s.copy(allCleanState = s.allCleanState.copy(isRunning = false, failedReason = failMsg, currentStepTitle = failMsg))
                     }
                     return@launch
                 }
@@ -1443,7 +1619,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 tvName = tvName,
                 brand = brand,
                 config = themeConfig.value,
+                selectedDebloatPackages = _uiState.value.enabledRulePackages,
+                activeDnsPreset = _uiState.value.activeDnsPreset,
                 repoUrl = activeRepoUrl,
+                localApkUri = selectedLocalLauncherApkUri,
+                disableStockLauncherAfterVerify = true,
                 reconnectIfNeeded = {
                     val rec = adbClient.connect(tvIp, tvPort) {}
                     rec is AdbConnectResult.Connected
@@ -1472,9 +1652,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 },
-                onLog = { tag, msg, isErr, isAutoFix ->
-                    appendAllCleanLog(tag, msg, isErr, isAutoFix)
-                    appendLog(tag, msg, isErr)
+                onLog = { tag, msg, isErr, isAutoFix, exitCode ->
+                    appendAllCleanLog(tag, msg, isErr, isAutoFix, exitCode)
+                    appendLog(tag, msg, isErr, exitCode, isAutoFix)
                 },
                 onRepoLabel = { label, filesParsed ->
                     _uiState.update { s ->
@@ -1485,14 +1665,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             )
                         )
                     }
+                },
+                onLauncherResolved = { pkg, sourceLabel ->
+                    _uiState.update { s ->
+                        s.copy(
+                            activeLauncherPackage = pkg,
+                            allCleanState = s.allCleanState.copy(
+                                resolvedLauncherPackage = pkg,
+                                launcherSourceLabel = sourceLabel
+                            )
+                        )
+                    }
                 }
             )
 
             _uiState.update { s ->
                 s.copy(
+                    activeLauncherPackage = result.resolvedLauncherPackage.ifBlank { s.activeLauncherPackage },
                     allCleanState = s.allCleanState.copy(
                         isRunning = false,
-                        isComplete = !result.launcherActivated && result.success,
+                        isComplete = !result.launcherActivated,
                         awaitingLauncherConfirmation = result.success && result.launcherActivated,
                         watchdogSecondsRemaining = 150,
                         disabledCount = result.disabledCount,
@@ -1502,8 +1694,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         afterRamMb = result.afterRamMb,
                         snapshotId = result.snapshotId,
                         detectedStockLauncher = result.detectedStockLauncher,
+                        resolvedLauncherPackage = result.resolvedLauncherPackage,
+                        launcherSourceLabel = result.launcherSourceLabel,
+                        failedReason = result.failedReason,
                         currentStepTitle = result.summary
-                    )
+                    ),
+                    statusBanner = result.summary,
+                    isStatusError = !result.success
                 )
             }
 
@@ -1511,6 +1708,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 delay(500L)
                 captureSingleMirrorFrame()
                 refreshTvApps()
+                refreshInstalledLaunchers()
                 refreshTelemetry()
                 if (result.launcherActivated) {
                     startAllCleanSafetyWatchdog()
@@ -1534,7 +1732,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (remaining <= 0 && _uiState.value.allCleanState.awaitingLauncherConfirmation) {
-                appendAllCleanLog("Safety Watchdog", "150s confirmation expired — auto-restoring stock TV Home safely!", false, true)
+                appendAllCleanLog("Safety Watchdog", "150s confirmation expired — auto-restoring stock TV Home safely!", false, true, 0)
                 stopAndUndoAllClean()
             }
         }
@@ -1542,19 +1740,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun confirmAllCleanLauncherVisible() {
         watchdogJob?.cancel()
-        appendAllCleanLog("Verified", "User confirmed new TV Home screen is visible! All Clean locked in.", false, false)
+        appendAllCleanLog("Verified", "User confirmed new TV Home screen is visible! Launcher & post-install locked in.", false, false, 0)
         _uiState.update { s ->
             s.copy(
                 allCleanState = s.allCleanState.copy(
                     awaitingLauncherConfirmation = false,
                     isComplete = true,
-                    currentStepTitle = "All Clean Complete & Verified!"
+                    currentStepTitle = "Launcher Verified & Post-Install Complete!"
                 ),
-                statusBanner = "Clean verified! ${s.allCleanState.disabledCount} bloat off • ${s.allCleanState.autoFixCount} auto-fix(es) • Clean Home active!",
+                statusBanner = "Verified! ${s.allCleanState.resolvedLauncherPackage} active • ${s.allCleanState.disabledCount} bloat off.",
                 isStatusError = false
             )
         }
         refreshTvApps()
+        refreshInstalledLaunchers()
         refreshTelemetry()
     }
 
@@ -1563,7 +1762,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         watchdogJob?.cancel()
         viewModelScope.launch {
             val ac = _uiState.value.allCleanState
-            appendAllCleanLog("Stop & Undo", "Closing TV progress overlay, restoring stock TV launcher & packages...", false, true)
+            appendAllCleanLog("Stop & Undo", "Restoring stock TV launcher & pre-change snapshot...", false, true, null)
             _uiState.update { s ->
                 s.copy(
                     allCleanState = s.allCleanState.copy(
@@ -1574,26 +1773,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             if (adbClient.isConnected) {
-                // Close TV progress activity if open
-                adbClient.shell("am start -n ${CleanYourTvEngine.TV_PROGRESS_ACTIVITY_COMPONENT} --ez finish_progress true")
-                debloatEngine.restoreStockLauncher(ac.detectedStockLauncher) { cmd, out, isErr ->
-                    appendAllCleanLog(cmd, out, isErr)
+                backupRestoreService.restoreStockLauncher(ac.detectedStockLauncher) { cmd, out, isErr ->
+                    appendAllCleanLog(cmd, out, isErr, exitCode = if (isErr) 1 else 0)
                 }
                 val snapId = ac.snapshotId
                 if (snapId != null) {
                     val snap = runCatching { tvRepository.restoreSnapshots.first().firstOrNull { it.id == snapId } }.getOrNull()
                     if (snap != null) {
-                        debloatEngine.undoEverythingResumable(
+                        backupRestoreService.restoreFromSnapshot(
                             tvIp = _uiState.value.connectedTvIp,
                             snapshot = snap,
                             onProgress = { msg, _ -> appendAllCleanLog("Undo", msg) },
-                            onLog = { cmd, out, isErr -> appendAllCleanLog(cmd, out, isErr) }
+                            onLog = { cmd, out, isErr -> appendAllCleanLog(cmd, out, isErr, exitCode = if (isErr) 1 else 0) }
                         )
                     }
                 }
                 delay(500L)
                 captureSingleMirrorFrame()
                 refreshTvApps()
+                refreshInstalledLaunchers()
             }
             _uiState.update { s ->
                 s.copy(
@@ -1603,7 +1801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         awaitingLauncherConfirmation = false,
                         currentStepTitle = "Reverted back to your stock TV Home safely."
                     ),
-                    statusBanner = "Restored stock TV Home & undone All Clean changes.",
+                    statusBanner = "Restored stock TV Home & undone changes safely.",
                     isStatusError = false
                 )
             }
@@ -1616,17 +1814,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun appendAllCleanLog(tag: String, message: String, isError: Boolean = false, isAutoFix: Boolean = false) {
+    private fun appendAllCleanLog(
+        tag: String,
+        message: String,
+        isError: Boolean = false,
+        isAutoFix: Boolean = false,
+        exitCode: Int? = null
+    ) {
         val line = AllCleanLogLine(
             id = allCleanLogCounter.getAndIncrement(),
             timestamp = timeFormatter.format(Date()),
             tag = tag,
             message = message.ifBlank { "OK" },
             isError = isError,
-            isAutoFix = isAutoFix
+            isAutoFix = isAutoFix,
+            exitCode = exitCode
         )
         _uiState.update { s ->
-            s.copy(allCleanState = s.allCleanState.copy(logs = (s.allCleanState.logs + line).takeLast(120)))
+            s.copy(allCleanState = s.allCleanState.copy(logs = (s.allCleanState.logs + line).takeLast(140)))
         }
     }
 
@@ -1709,10 +1914,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun exportDebloatProfileToUri(destUri: Uri) {
         viewModelScope.launch {
             val state = _uiState.value
-            val json = proToolbox.exportDebloatProfileJson(
+            val json = profileExportService.exportUnifiedProfileJson(
                 brand = state.selectedBrand,
-                selectedPackages = state.enabledRulePackages,
-                dnsPreset = state.activeDnsPreset
+                selectedDebloatPackages = state.enabledRulePackages,
+                dnsPreset = state.activeDnsPreset,
+                config = themeConfig.value
             )
             val res = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1721,9 +1927,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } ?: error("Cannot write JSON profile")
                 }
             }
-            appendLog("Export Debloat JSON", if (res.isSuccess) "Saved ${state.enabledRulePackages.size} rules" else (res.exceptionOrNull()?.message ?: "Failed"), res.isFailure)
+            appendLog("Export Unified Profile JSON", if (res.isSuccess) "Saved launcher + theme + ${state.enabledRulePackages.size} safe rules" else (res.exceptionOrNull()?.message ?: "Failed"), res.isFailure, exitCode = if (res.isSuccess) 0 else 1)
             showBanner(
-                if (res.isSuccess) "Exported ${state.enabledRulePackages.size} debloat rules to JSON!" else "Export failed: ${res.exceptionOrNull()?.message}",
+                if (res.isSuccess) "Exported unified TV profile (launcher, theme, DNS & ${state.enabledRulePackages.size} rules)!" else "Export failed: ${res.exceptionOrNull()?.message}",
                 res.isFailure
             )
         }
@@ -1742,23 +1948,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showBanner("Failed to read JSON file: ${readRes.exceptionOrNull()?.message}", isError = true)
                 return@launch
             }
-            val parsed = runCatching { proToolbox.parseImportedDebloatProfileJson(readRes.getOrThrow()) }
+            val parsed = runCatching {
+                profileExportService.parseUnifiedProfileJson(readRes.getOrThrow(), themeConfig.value)
+            }
             if (parsed.isFailure) {
-                showBanner("Invalid debloat profile JSON: ${parsed.exceptionOrNull()?.message}", isError = true)
+                showBanner("Invalid TV profile JSON: ${parsed.exceptionOrNull()?.message}", isError = true)
                 return@launch
             }
-            val (brand, safePackages, dnsPreset) = parsed.getOrThrow()
-            preferencesRepository.setSelectedBrand(brand.id)
+            val profile = parsed.getOrThrow()
+            preferencesRepository.setSelectedBrand(profile.brand.id)
+            preferencesRepository.setLauncherLook(profile.launcherLookId, profile.tvLauncherStyle, profile.wallpaperId)
+            preferencesRepository.setThemeId(profile.themeId)
+            preferencesRepository.setSurfaceMode(profile.surfaceMode)
+            preferencesRepository.setGithubRepoUrl(profile.githubRepoUrl)
             _uiState.update {
                 it.copy(
-                    selectedBrand = brand,
-                    enabledRulePackages = safePackages,
-                    activeDnsPreset = dnsPreset,
-                    statusBanner = "Imported ${safePackages.size} safe rules (${brand.shortName} profile)!",
+                    selectedBrand = profile.brand,
+                    enabledRulePackages = profile.selectedDebloatPackages,
+                    activeDnsPreset = profile.privateDns,
+                    statusBanner = "Imported unified profile: ${profile.brand.shortName}, look=${profile.launcherLookId}, ${profile.selectedDebloatPackages.size} rules!",
                     isStatusError = false
                 )
             }
-            appendLog("Import Debloat JSON", "Loaded ${safePackages.size} safe packages for ${brand.displayName}")
+            appendLog("Import Unified Profile JSON", "Loaded ${profile.brand.displayName} • look=${profile.launcherLookId} • ${profile.selectedDebloatPackages.size} rules", exitCode = 0)
         }
     }
 
@@ -2163,9 +2375,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(statusBanner = message, isStatusError = isError) }
     }
 
-    private fun appendLog(command: String, output: String, isError: Boolean = false) {
-        val entry = AdbLogEntry(logCounter.getAndIncrement(), timeFormatter.format(Date()), command, output.ifBlank { "OK" }, isError)
-        _uiState.update { it.copy(adbLogs = (listOf(entry) + it.adbLogs).take(60)) }
+    private fun appendLog(
+        command: String,
+        output: String,
+        isError: Boolean = false,
+        exitCode: Int? = null,
+        isAutoFix: Boolean = false
+    ) {
+        val entry = AdbLogEntry(
+            id = logCounter.getAndIncrement(),
+            timestamp = timeFormatter.format(Date()),
+            command = command,
+            output = output.ifBlank { "OK" },
+            isError = isError,
+            exitCode = exitCode,
+            isAutoFix = isAutoFix
+        )
+        _uiState.update { it.copy(adbLogs = (listOf(entry) + it.adbLogs).take(100)) }
     }
 
     private fun extractModelFromBanner(banner: String): String? =

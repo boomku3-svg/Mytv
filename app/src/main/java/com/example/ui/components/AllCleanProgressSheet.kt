@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -62,7 +63,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,7 +88,9 @@ fun AllCleanProgressDialog(
 ) {
     if (!state.isVisible) return
     val extended = LocalMyTvColors.current
+    val clipboardManager = LocalClipboardManager.current
     var showLogsDrawer by rememberSaveable { mutableStateOf(false) }
+    var copiedLogs by remember { mutableStateOf(false) }
     val stepListState = rememberLazyListState()
     val logListState = rememberLazyListState()
 
@@ -158,6 +163,12 @@ fun AllCleanProgressDialog(
                                         .clip(CircleShape)
                                         .background(Color(0xFFE7C77E))
                                 )
+                                state.failedReason != null -> Icon(
+                                    Icons.Filled.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = extended.danger,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 else -> Icon(
                                     Icons.Filled.Check,
                                     contentDescription = null,
@@ -168,6 +179,7 @@ fun AllCleanProgressDialog(
                             val statusWord = when {
                                 state.isRunning -> "Working"
                                 state.awaitingLauncherConfirmation -> "Verify TV"
+                                state.failedReason != null -> "Failed"
                                 else -> "Clean"
                             }
                             Text(
@@ -201,10 +213,11 @@ fun AllCleanProgressDialog(
                         Text(
                             text = when {
                                 state.awaitingLauncherConfirmation -> "Can you see it?"
+                                state.failedReason != null -> "Action failed"
                                 state.isComplete -> "Your TV is clean"
                                 else -> "Making it clean"
                             },
-                            color = Color.White,
+                            color = if (state.failedReason != null) extended.danger else Color.White,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Light,
                             maxLines = 1,
@@ -283,6 +296,62 @@ fun AllCleanProgressDialog(
                                     color = Color(0xFFE7C77E),
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Resolved Launcher Source + Package Chip (real APK identity, never placeholder)
+                if (state.resolvedLauncherPackage.isNotBlank() || state.launcherSourceLabel.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF101722),
+                        border = BorderStroke(1.dp, Color(0xFF60A5FA).copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = state.launcherSourceLabel.ifBlank { "Launcher APK" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = state.resolvedLauncherPackage,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                color = Color(0xFFD8DEE9),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Honest Error Banner (never fake success!)
+                state.failedReason?.let { errText ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = extended.danger.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth().testTag("all_clean_error_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = extended.danger, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Pipeline stopped safely (stock TV unchanged)", style = MaterialTheme.typography.labelMedium, color = extended.danger, fontWeight = FontWeight.Bold)
+                                Text(errText, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFD6D6))
                             }
                         }
                     }
@@ -493,19 +562,38 @@ fun AllCleanProgressDialog(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
-                            Icon(
-                                imageVector = if (showLogsDrawer) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                                contentDescription = "Toggle logs",
-                                tint = Color(0xFF8C93A4),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (state.logs.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            val dump = state.logs.joinToString("\n") { line ->
+                                                val exitSuffix = line.exitCode?.let { " [exit=$it]" } ?: ""
+                                                "[${line.timestamp}] ${line.tag}$exitSuffix: ${line.message}"
+                                            }
+                                            clipboardManager.setText(AnnotatedString(dump))
+                                            copiedLogs = true
+                                        },
+                                        modifier = Modifier.testTag("all_clean_copy_logs_btn")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy logs", tint = Color(0xFFE7C77E), modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (copiedLogs) "Copied" else "Copy", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE7C77E))
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (showLogsDrawer) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                    contentDescription = "Toggle logs",
+                                    tint = Color(0xFF8C93A4),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                         AnimatedVisibility(visible = showLogsDrawer) {
                             LazyColumn(
                                 state = logListState,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(130.dp)
+                                    .height(140.dp)
                                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -515,8 +603,9 @@ fun AllCleanProgressDialog(
                                         line.isError -> extended.danger
                                         else -> Color(0xFF6EE7B7)
                                     }
+                                    val exitTag = line.exitCode?.let { " [exit=$it]" } ?: ""
                                     Text(
-                                        text = "[${line.timestamp}] ${line.tag}: ${line.message}",
+                                        text = "[${line.timestamp}] ${line.tag}$exitTag: ${line.message}",
                                         fontFamily = JetBrainsMonoFamily,
                                         fontSize = 11.sp,
                                         color = color

@@ -321,8 +321,9 @@ class SafeDebloatEngine(
     }
 
     /**
-     * Pushes the Dual-Mode My TV APK itself (`applicationInfo.sourceDir`) to the TV over ADB,
-     * installs it, pushes `config.json`, sets Home activity, and verifies via `dumpsys activity`.
+     * Pushes the Dual-Mode My TV APK (`applicationInfo.sourceDir`) to `/data/local/tmp/cleanyourtv_launcher.apk`,
+     * installs via `pm install -r -d`, cleans up temp file, confirms `pm list packages`, sets Home activity,
+     * launches cleanly with `-W -S`, and verifies REAL foreground topResumedActivity.
      */
     suspend fun pushAndActivateMyTvLauncher(
         config: ThemeAndLauncherConfig,
@@ -340,82 +341,110 @@ class SafeDebloatEngine(
             )
         }
 
+        val remoteTempApk = "/data/local/tmp/cleanyourtv_launcher.apk"
         onProgress("Preparing TV config folders...", 0.08f)
-        adbClient.shell("mkdir -p $TV_MYTV_DIR $TV_APP_FILES_DIR")
+        adbClient.shellWithExitCode("mkdir -p $TV_MYTV_DIR $TV_APP_FILES_DIR")
 
         onProgress("Pushing My TV dual-mode APK to TV...", 0.15f)
         val pushApk = FileInputStream(apkFile).use { stream ->
             adbClient.pushStream(
                 inputStream = stream,
                 totalBytes = apkFile.length(),
-                remotePath = "/data/local/tmp/mytv_launcher.apk",
+                remotePath = remoteTempApk,
                 onProgress = { pct ->
-                    onProgress("Uploading APK (${(pct * 100).toInt()}%)...", 0.15f + pct * 0.45f)
+                    onProgress("Uploading APK (${(pct * 100).toInt()}%)...", 0.15f + pct * 0.42f)
                 }
             )
         }
         if (pushApk.isFailure) {
             val err = pushApk.exceptionOrNull()?.message ?: "APK push failed"
-            onLog("sync push /data/local/tmp/mytv_launcher.apk", err, true)
+            onLog("sync push $remoteTempApk", err, true)
             return@withContext LauncherTakeoverResult(false, err, false, null)
         }
-        onLog("sync push /data/local/tmp/mytv_launcher.apk", "APK uploaded (${apkFile.length() / 1024} KB)", false)
+        onLog("sync push $remoteTempApk", "APK uploaded (${apkFile.length() / 1024} KB)", false)
 
-        onProgress("Installing My TV Launcher on TV...", 0.65f)
-        var installRes = adbClient.shell("pm install -r -g /data/local/tmp/mytv_launcher.apk")
-        onLog("pm install -r -g /data/local/tmp/mytv_launcher.apk", installRes.output, !installRes.success)
+        onProgress("Installing My TV Launcher on TV...", 0.62f)
+        var installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk")
+        onLog(
+            "pm install -r -d $remoteTempApk [exit=${installRes.exitCode}]",
+            installRes.output.ifBlank { installRes.errorMessage ?: "No output" },
+            !installRes.success || !installRes.output.contains("Success", ignoreCase = true)
+        )
 
-        // Auto-Fix: Insufficient storage -> trim TV caches and retry
         if (installRes.output.contains("INSUFFICIENT_STORAGE", ignoreCase = true)) {
             onLog("Auto-Fix Storage", "TV storage low — running pm trim-caches 999G & retrying install...", false)
-            adbClient.shell("pm trim-caches 999G")
-            installRes = adbClient.shell("pm install -r /data/local/tmp/mytv_launcher.apk")
-            onLog("Auto-Fix Retry Install", installRes.output, !installRes.success)
+            adbClient.shellWithExitCode("pm trim-caches 999G")
+            installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk")
+            onLog("pm install retry [exit=${installRes.exitCode}]", installRes.output, !installRes.success)
         }
-        // Auto-Fix: Version downgrade or -g unsupported -> retry with -r -d
-        if (!installRes.success || installRes.output.contains("Failure", ignoreCase = true)) {
-            onLog("Auto-Fix Install Flags", "Retrying with pm install -r -d...", false)
-            installRes = adbClient.shell("pm install -r -d /data/local/tmp/mytv_launcher.apk")
-            onLog("pm install -r -d", installRes.output, !installRes.success)
-        }
-        if (!installRes.success || installRes.output.contains("Failure", ignoreCase = true)) {
+
+        // Always remove temp APK from /data/local/tmp/
+        adbClient.shellWithExitCode("rm -f $remoteTempApk")
+
+        val installOk = installRes.exitCode == 0 && installRes.output.contains("Success", ignoreCase = true)
+        if (!installOk) {
+            val errDetail = installRes.output.ifBlank { installRes.errorMessage ?: "exit=${installRes.exitCode}" }
             return@withContext LauncherTakeoverResult(
                 success = false,
-                message = "APK installation failed: ${installRes.output.ifBlank { installRes.errorMessage }}",
+                message = "APK installation failed (exit ${installRes.exitCode}): $errDetail",
                 verifiedActiveHome = false,
                 detectedStockLauncher = null
             )
         }
 
-        onProgress("Syncing custom color theme & dock config.json...", 0.78f)
+        // Confirm package exists in pm list packages BEFORE changing Home or disabling stock launcher
+        val listCheck = adbClient.shellWithExitCode("pm list packages $MYTV_PACKAGE_NAME")
+        val pkgConfirmed = listCheck.output.lineSequence().any { it.trim() == "package:$MYTV_PACKAGE_NAME" }
+        onLog("pm list packages $MYTV_PACKAGE_NAME", if (pkgConfirmed) "Confirmed installed" else "Package not found!", !pkgConfirmed)
+        if (!pkgConfirmed) {
+            return@withContext LauncherTakeoverResult(
+                success = false,
+                message = "Package $MYTV_PACKAGE_NAME was not found after install.",
+                verifiedActiveHome = false,
+                detectedStockLauncher = null
+            )
+        }
+
+        onProgress("Syncing custom color theme & dock config.json...", 0.76f)
         syncConfigToTv(config, onLog)
 
-        onProgress("Setting My TV as default Home Launcher...", 0.86f)
-        val setHomeRes = adbClient.shell("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
-        onLog("cmd package set-home-activity", setHomeRes.output, !setHomeRes.success)
+        onProgress("Setting My TV as default Home Launcher...", 0.84f)
+        val setHomeRes = adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
+        onLog("cmd package set-home-activity [exit=${setHomeRes.exitCode}]", setHomeRes.output.ifBlank { "OK" }, !setHomeRes.success)
 
-        // Launch My TV Home immediately and verify via dumpsys activity
-        adbClient.shell("am start -n $MYTV_LAUNCHER_COMPONENT --es look_id \"${config.launcherLookId}\"")
-        val verifyRes = adbClient.shell("dumpsys activity activities | grep -i TvLauncherActivity")
-        val verified = verifyRes.output.contains("TvLauncherActivity", ignoreCase = true)
-        onLog("dumpsys activity (verify My TV Home)", if (verified) "Verified active!" else "Fallback: enable Home Key Guard", false)
+        // Launch cleanly with -W -S so stale singleTask instances never emit "Activity not started" warning!
+        val startCmd = "am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n $MYTV_LAUNCHER_COMPONENT --es look_id \"${config.launcherLookId}\""
+        val startRes = adbClient.shellWithExitCode(startCmd)
+        onLog("am start TvLauncherActivity [exit=${startRes.exitCode}]", startRes.output.ifBlank { "Started" }, !startRes.success)
 
-        val enabledSet = parsePackageList(adbClient.shell("pm list packages -e").output)
+        kotlinx.coroutines.delay(900L)
+        val fgActivity = readRealForegroundActivity()
+        val verified = fgActivity.contains(MYTV_PACKAGE_NAME, ignoreCase = true)
+        onLog(
+            "Verify Foreground Activity",
+            if (verified) "Verified LIVE in foreground: $fgActivity" else "Foreground is: ${fgActivity.ifBlank { "unknown" }}",
+            !verified
+        )
+
+        val enabledSet = parsePackageList(adbClient.shellWithExitCode("pm list packages -e").output)
         val detectedStock = DebloatCatalog.STOCK_LAUNCHER_PACKAGES.firstOrNull { it in enabledSet }
 
         if (disableStockAfterVerify && verified && detectedStock != null) {
             onProgress("Disabling stock launcher ($detectedStock)...", 0.95f)
-            val disableRes = adbClient.shell("pm disable-user --user 0 $detectedStock")
-            onLog("pm disable-user --user 0 $detectedStock", disableRes.output, !disableRes.success)
+            val disableRes = adbClient.shellWithExitCode("pm disable-user --user 0 $detectedStock")
+            onLog("pm disable-user --user 0 $detectedStock [exit=${disableRes.exitCode}]", disableRes.output, !disableRes.success)
+            if (disableRes.success) {
+                adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
+            }
         }
 
-        onProgress("My TV Launcher ready!", 1f)
+        onProgress(if (verified) "My TV Launcher is LIVE!" else "Installed — verify on TV", 1f)
         LauncherTakeoverResult(
-            success = true,
+            success = verified || startRes.success,
             message = if (verified) {
-                "My TV Launcher installed and verified active on your TV!"
+                "My TV Launcher installed & verified LIVE on your TV ($fgActivity)!"
             } else {
-                "My TV Launcher installed & launched! Press Home on TV to confirm."
+                "Installed $MYTV_PACKAGE_NAME, but foreground reported \"$fgActivity\". Check Live ADB Logs."
             },
             verifiedActiveHome = verified,
             detectedStockLauncher = detectedStock
@@ -425,7 +454,8 @@ class SafeDebloatEngine(
     /**
      * Immediately applies any chosen TV Launcher Look (Apple TV, Projectivy, OLED Minimal, etc.)
      * LIVE on the connected TV: auto-installs My TV APK if missing, pushes the look's 1080p wallpaper
-     * and config.json to zero-permission app-specific storage, sets default home activity, and launches it!
+     * and config.json to zero-permission app-specific storage, sets default home activity, launches
+     * with `-W -S` (preventing stale singleTask warnings), and verifies real foreground focus!
      */
     suspend fun applyLauncherLookLiveOnTv(
         look: com.example.ui.theme.TvLauncherLook,
@@ -449,7 +479,7 @@ class SafeDebloatEngine(
         }
 
         onProgress("Pushing ${look.name} wallpaper & layout to TV...", 0.70f)
-        adbClient.shell("mkdir -p $TV_MYTV_DIR $TV_APP_FILES_DIR")
+        adbClient.shellWithExitCode("mkdir -p $TV_MYTV_DIR $TV_APP_FILES_DIR")
         val wp = com.example.ui.theme.WallpaperCatalog.byId(look.wallpaperId)
         val jpegBytes = runCatching {
             com.example.ui.theme.WallpaperCatalog.renderToJpegBytes(context, wp)
@@ -476,29 +506,45 @@ class SafeDebloatEngine(
         syncConfigToTv(finalConfig, onLog)
 
         onProgress("Activating ${look.name} on TV screen...", 0.88f)
-        val setHomeRes = adbClient.shell("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
-        onLog("cmd package set-home-activity", setHomeRes.output.ifBlank { "OK" }, !setHomeRes.success)
+        val setHomeRes = adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
+        onLog("cmd package set-home-activity [exit=${setHomeRes.exitCode}]", setHomeRes.output.ifBlank { "OK" }, !setHomeRes.success)
 
-        // Bring TvLauncherActivity directly to the front with look_id extra for zero-latency switch!
-        val startRes = adbClient.shell("am start -a android.intent.action.MAIN -c android.intent.category.HOME -n $MYTV_LAUNCHER_COMPONENT --es look_id \"${look.id}\"")
-        onLog("am start TvLauncherActivity (${look.id})", startRes.output.ifBlank { "Launched" }, !startRes.success)
+        // Use -W -S so stale singleTask instances are restarted cleanly with the new look_id & wallpaper!
+        val startCmd = "am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n $MYTV_LAUNCHER_COMPONENT --es look_id \"${look.id}\""
+        val startRes = adbClient.shellWithExitCode(startCmd)
+        onLog("am start TvLauncherActivity (${look.id}) [exit=${startRes.exitCode}]", startRes.output.ifBlank { "Launched" }, !startRes.success)
 
-        val verifyRes = adbClient.shell("dumpsys activity activities | grep -i TvLauncherActivity")
-        val verified = verifyRes.output.contains("TvLauncherActivity", ignoreCase = true)
-        val enabledSet = parsePackageList(adbClient.shell("pm list packages -e").output)
+        kotlinx.coroutines.delay(800L)
+        val fgActivity = readRealForegroundActivity()
+        val verified = fgActivity.contains(MYTV_PACKAGE_NAME, ignoreCase = true)
+        onLog(
+            "Verify Foreground Look",
+            if (verified) "Verified LIVE in foreground: $fgActivity" else "Foreground reported: ${fgActivity.ifBlank { "unknown" }}",
+            !verified
+        )
+        val enabledSet = parsePackageList(adbClient.shellWithExitCode("pm list packages -e").output)
         val detectedStock = DebloatCatalog.STOCK_LAUNCHER_PACKAGES.firstOrNull { it in enabledSet }
 
-        onProgress("${look.name} is now live on your TV!", 1f)
+        onProgress(if (verified) "${look.name} is LIVE on your TV!" else "Look synced — verify on TV", 1f)
         LauncherTakeoverResult(
-            success = true,
+            success = verified || startRes.success,
             message = if (verified) {
                 "\"${look.name}\" is now LIVE on your TV Home screen!"
             } else {
-                "\"${look.name}\" synced & launched on TV!"
+                "\"${look.name}\" synced, but foreground reported \"$fgActivity\"."
             },
             verifiedActiveHome = verified,
             detectedStockLauncher = detectedStock
         )
+    }
+
+    private suspend fun readRealForegroundActivity(): String {
+        val topRes = adbClient.shellWithExitCode("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity' | head -n 3")
+        val regex = Regex("([a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+/[a-zA-Z0-9_.\\$]+)")
+        val fromActivities = regex.find(topRes.output)?.groupValues?.getOrNull(1)
+        if (!fromActivities.isNullOrBlank()) return fromActivities
+        val winRes = adbClient.shellWithExitCode("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | head -n 3")
+        return regex.find(winRes.output)?.groupValues?.getOrNull(1) ?: ""
     }
 
     /**

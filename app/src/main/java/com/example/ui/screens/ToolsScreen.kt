@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -124,6 +125,9 @@ fun ToolsScreen(
     // 0 = Installed Only (User Enabled), 1 = Disabled / Off, 2 = All Apps
     var appMonitorTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingExtractPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSingleUninstallPkg by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmBatchUninstall by rememberSaveable { mutableStateOf(false) }
+    var confirmRestoreAllDisabled by rememberSaveable { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPushFile(uri, true, false, false)
@@ -163,6 +167,61 @@ fun ToolsScreen(
             }
             tabMatch && (appQuery.isBlank() || app.label.contains(appQuery, true) || app.packageName.contains(appQuery, true))
         }
+    }
+
+    pendingSingleUninstallPkg?.let { targetPkg ->
+        AlertDialog(
+            onDismissRequest = { pendingSingleUninstallPkg = null },
+            title = { Text("Uninstall App on TV?") },
+            text = { Text("Remove package \"$targetPkg\" from your connected Android TV? You can reinstall it later from Play Store or APK.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUninstallSingleApp(targetPkg)
+                        pendingSingleUninstallPkg = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = extended.danger, contentColor = Color.White)
+                ) { Text("Uninstall") }
+            },
+            dismissButton = { TextButton(onClick = { pendingSingleUninstallPkg = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (confirmBatchUninstall && uiState.selectedBatchApps.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchUninstall = false },
+            title = { Text("Uninstall ${uiState.selectedBatchApps.size} TV Apps?") },
+            text = {
+                Text("This will uninstall the following packages from your Android TV:\n\n" + uiState.selectedBatchApps.joinToString("\n• ", prefix = "• "))
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmBatchUninstall = false
+                        onBatchUninstallSelected()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = extended.danger, contentColor = Color.White)
+                ) { Text("Confirm Uninstall") }
+            },
+            dismissButton = { TextButton(onClick = { confirmBatchUninstall = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (confirmRestoreAllDisabled && disabledCount > 0) {
+        AlertDialog(
+            onDismissRequest = { confirmRestoreAllDisabled = false },
+            title = { Text("Re-enable $disabledCount Disabled Packages?") },
+            text = { Text("This runs `pm enable` for all currently disabled packages on your TV.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRestoreAllDisabled = false
+                        onRestoreAllDisabledApps()
+                    }
+                ) { Text("Re-enable All") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestoreAllDisabled = false }) { Text("Cancel") } }
+        )
     }
 
     LazyColumn(
@@ -299,8 +358,12 @@ fun ToolsScreen(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = allowDowngrade, onCheckedChange = { allowDowngrade = it })
-                    Text("Allow APK Downgrade (-r -d)", style = MaterialTheme.typography.bodySmall)
+                    Checkbox(
+                        checked = allowDowngrade,
+                        onCheckedChange = { allowDowngrade = it },
+                        modifier = Modifier.testTag("apk_allow_downgrade_checkbox")
+                    )
+                    Text("Allow Version Downgrade (-r -d) • Off by default", style = MaterialTheme.typography.bodySmall)
                 }
                 if (uiState.transferState.isTransferring || uiState.transferState.statusMessage.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -506,7 +569,7 @@ fun ToolsScreen(
                 if (appMonitorTab == 1 && disabledCount > 0) {
                     Spacer(Modifier.height(8.dp))
                     Button(
-                        onClick = onRestoreAllDisabledApps,
+                        onClick = { confirmRestoreAllDisabled = true },
                         enabled = !uiState.isBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = extended.success, contentColor = Color.Black),
                         modifier = Modifier.fillMaxWidth().testTag("restore_all_disabled_apps_btn")
@@ -520,7 +583,7 @@ fun ToolsScreen(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(
-                            onClick = onBatchUninstallSelected,
+                            onClick = { confirmBatchUninstall = true },
                             enabled = !uiState.isBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = extended.danger, contentColor = Color.White),
                             modifier = Modifier.weight(1f).testTag("batch_uninstall_button")
@@ -646,7 +709,7 @@ fun ToolsScreen(
                         }
                         if (!app.isSystem) {
                             OutlinedButton(
-                                onClick = { onUninstallSingleApp(app.packageName) },
+                                onClick = { pendingSingleUninstallPkg = app.packageName },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.6f)),
                                 modifier = Modifier.height(32.dp).testTag("uninstall_${app.packageName}")

@@ -105,7 +105,7 @@ fun RemoteScreen(
     onToggleLeftHanded: (Boolean) -> Unit,
     onSetInputMode: (RemoteInputMode) -> Unit,
     onSendKey: (keyCode: Int, label: String) -> Unit,
-    onSendText: (String) -> Unit,
+    onSendText: (text: String, pressEnter: Boolean) -> Unit,
     onAirMouseTap: (Float, Float) -> Unit,
     onToggleLiveMirrorPause: () -> Unit,
     onRefreshLiveMirror: () -> Unit,
@@ -123,6 +123,7 @@ fun RemoteScreen(
     val clipboard = LocalClipboardManager.current
 
     var keyboardInput by rememberSaveable { mutableStateOf("") }
+    var packageLaunchInput by rememberSaveable { mutableStateOf("") }
     var showNumpad by rememberSaveable { mutableStateOf(false) }
     var showWolDialog by rememberSaveable { mutableStateOf(false) }
     var wolMac by rememberSaveable { mutableStateOf("") }
@@ -131,8 +132,7 @@ fun RemoteScreen(
         if (res.resultCode == Activity.RESULT_OK) {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                onSendText(spoken)
-                onSendKey(AdbKeyEvents.KEYCODE_ENTER, "ENTER")
+                onSendText(spoken, true)
             }
         }
     }
@@ -227,6 +227,35 @@ fun RemoteScreen(
                 appRenames = appRenames,
                 onLaunchApp = onLaunchTvApp
             )
+        }
+
+        // Direct Launch by Package Name (power-user quick launcher)
+        item {
+            CartoonPopCard(contentPadding = 12.dp) {
+                Text("Launch Any App by Package Name", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = packageLaunchInput,
+                        onValueChange = { packageLaunchInput = it },
+                        placeholder = { Text("com.google.android.youtube.tv") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).testTag("remote_launch_pkg_input")
+                    )
+                    Button(
+                        onClick = {
+                            val pkg = packageLaunchInput.trim()
+                            if (pkg.isNotBlank()) {
+                                onLaunchTvApp(pkg)
+                                packageLaunchInput = ""
+                            }
+                        },
+                        modifier = Modifier.testTag("remote_launch_pkg_button")
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Launch package", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
 
         // Top Utility Bar
@@ -522,7 +551,7 @@ fun RemoteScreen(
             }
         }
 
-        // Phone Keyboard + One-Tap Clipboard Paste to TV
+        // Phone Keyboard + One-Tap Clipboard Paste + Send & Enter to TV
         item {
             CartoonPopCard {
                 Row(
@@ -534,7 +563,7 @@ fun RemoteScreen(
                     TextButton(
                         onClick = {
                             val clip = clipboard.getText()?.text.orEmpty()
-                            if (clip.isNotBlank()) onSendText(clip)
+                            if (clip.isNotBlank()) onSendText(clip, false)
                         },
                         modifier = Modifier.testTag("remote_clipboard_paste_button")
                     ) {
@@ -544,24 +573,38 @@ fun RemoteScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = keyboardInput,
-                        onValueChange = { keyboardInput = it },
-                        placeholder = { Text("Type Wi-Fi password, YouTube search, or login...") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f).testTag("remote_keyboard_input")
-                    )
-                    Button(
+                OutlinedTextField(
+                    value = keyboardInput,
+                    onValueChange = { keyboardInput = it },
+                    placeholder = { Text("Type Wi-Fi password, YouTube search, or login...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("remote_keyboard_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
                         onClick = {
                             if (keyboardInput.isNotBlank()) {
-                                onSendText(keyboardInput)
+                                onSendText(keyboardInput, false)
                                 keyboardInput = ""
                             }
                         },
-                        modifier = Modifier.testTag("remote_send_text_button")
+                        modifier = Modifier.weight(1f).testTag("remote_send_text_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send text to TV")
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Send Text")
+                    }
+                    Button(
+                        onClick = {
+                            if (keyboardInput.isNotBlank()) {
+                                onSendText(keyboardInput, true)
+                                keyboardInput = ""
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("remote_send_enter_button")
+                    ) {
+                        Text("Send + Enter", fontWeight = FontWeight.Bold)
                     }
                 }
             }

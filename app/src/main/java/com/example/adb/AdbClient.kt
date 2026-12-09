@@ -21,7 +21,8 @@ data class AdbShellResult(
     val command: String,
     val output: String,
     val success: Boolean,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val exitCode: Int = if (success) 0 else -1
 )
 
 sealed class AdbConnectResult {
@@ -212,10 +213,39 @@ class AdbClient(private val crypto: AdbCrypto) {
                     command = command,
                     output = outBuffer.toString("UTF-8").trim(),
                     success = false,
-                    errorMessage = e.message ?: "ADB shell transport failed"
+                    errorMessage = e.message ?: "ADB shell transport failed",
+                    exitCode = -1
                 )
             }
         }
+    }
+
+    /**
+     * Executes an ADB shell command while capturing both combined stdout/stderr AND the exact
+     * remote shell exit code ($?). Never fakes success when remote commands fail.
+     */
+    suspend fun shellWithExitCode(command: String): AdbShellResult {
+        val marker = "__MYTV_EC:"
+        val wrapped = "($command) 2>&1; printf '\\n${marker}%d__' \$?"
+        val raw = shell(wrapped)
+        if (!raw.success) {
+            return raw.copy(command = command, exitCode = -1)
+        }
+        val regex = Regex("${Regex.escape(marker)}(-?\\d+)__\\s*$")
+        val match = regex.find(raw.output)
+        val exitCode = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val cleanOutput = if (match != null) {
+            raw.output.removeRange(match.range).trim()
+        } else {
+            raw.output.trim()
+        }
+        return AdbShellResult(
+            command = command,
+            output = cleanOutput,
+            success = exitCode == 0,
+            errorMessage = if (exitCode == 0) null else "Exit code $exitCode${if (cleanOutput.isNotBlank()) ": ${cleanOutput.take(180)}" else ""}",
+            exitCode = exitCode
+        )
     }
 
     suspend fun pushBytes(

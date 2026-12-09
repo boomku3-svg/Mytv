@@ -34,10 +34,17 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,12 +72,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiWallpaperUiState
 import com.example.data.model.BootTarget
+import com.example.data.model.InstalledLauncherInfo
 import com.example.data.model.SurfaceMode
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvAppSortOrder
@@ -78,6 +88,7 @@ import com.example.ui.components.CartoonPopCard
 import com.example.ui.components.LauncherLookPreviewCard
 import com.example.ui.components.TvHomeCustomizerSection
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LauncherLookCatalog
 import com.example.ui.theme.LocalMyTvColors
 import com.example.ui.theme.ThemeCatalog
@@ -85,6 +96,7 @@ import com.example.ui.theme.TvLauncherLook
 import com.example.ui.theme.WallpaperBackdrop
 import com.example.ui.theme.WallpaperCatalog
 import com.example.ui.theme.WallpaperItem
+import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainUiState
 
 private val AI_WALLPAPER_IDEAS = listOf(
@@ -104,6 +116,12 @@ fun ThemeAndLauncherScreen(
     onToggleCartoonUi: (Boolean) -> Unit,
     onApplyLauncherLook: (TvLauncherLook) -> Unit,
     onRunGitHubRepo: (repoUrl: String) -> Unit,
+    onInspectGitHubRepo: (repoUrl: String) -> Unit,
+    onSelectLocalLauncherApk: (uri: Uri?) -> Unit,
+    onRefreshInstalledLaunchers: () -> Unit,
+    onSwitchInstalledLauncher: (InstalledLauncherInfo) -> Unit,
+    onExportUnifiedProfile: (Uri) -> Unit,
+    onImportUnifiedProfile: (Uri) -> Unit,
     onSaveGitHubRepoUrl: (repoUrl: String) -> Unit,
     onPushCustomPhotoWallpaper: (uri: Uri, sharper4k: Boolean) -> Unit,
     onInstallWallpaper: (WallpaperItem) -> Unit,
@@ -126,6 +144,7 @@ fun ThemeAndLauncherScreen(
 ) {
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
+    val clipboard = LocalClipboardManager.current
     var activeSection by rememberSaveable { mutableIntStateOf(0) } // 0 = 29 Looks, 1 = Customize TV, 2 = 55 Themes & AI
     var selectedLookCat by rememberSaveable { mutableStateOf("All") }
     var focusedLookId by rememberSaveable(config.launcherLookId) { mutableStateOf(config.launcherLookId) }
@@ -134,9 +153,19 @@ fun ThemeAndLauncherScreen(
     var aiPrompt by rememberSaveable { mutableStateOf("") }
     var sharper4kPhoto by rememberSaveable { mutableStateOf(true) }
     var githubRepoInput by rememberSaveable(config.githubRepoUrl) { mutableStateOf(config.githubRepoUrl) }
+    var copiedGradleHint by remember { mutableStateOf(false) }
 
     val customPhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPushCustomPhotoWallpaper(uri, sharper4kPhoto)
+    }
+    val localApkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onSelectLocalLauncherApk(uri)
+    }
+    val profileExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) onExportUnifiedProfile(uri)
+    }
+    val profileImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportUnifiedProfile(uri)
     }
 
     val filteredLooks = remember(selectedLookCat) {
@@ -196,12 +225,12 @@ fun ThemeAndLauncherScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = "GitHub Repo TV Installer (A-to-Z)",
+                                            text = "GitHub Launcher Inspector & TV Installer",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = "Runs the GitHub repo directly on your TV — shows animated golden-orb progress on TV + Making It Clean checklist on phone + auto-fixes errors.",
+                                            text = "Inspects Releases/Gradle/Manifest, pushes real APK over ADB, verifies foreground Home before touching stock launcher, then runs post-install tasks.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -213,7 +242,7 @@ fun ThemeAndLauncherScreen(
                                 value = githubRepoInput,
                                 onValueChange = { githubRepoInput = it },
                                 label = { Text("GitHub Repository URL") },
-                                placeholder = { Text("https://github.com/Gathin23/cleanyourtv.git") },
+                                placeholder = { Text("https://github.com/gathin23/cleanyourtv") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -242,14 +271,14 @@ fun ThemeAndLauncherScreen(
                                     ) {
                                         Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(13.dp))
                                         Text(
-                                            text = "Default: Gathin23/cleanyourtv",
+                                            text = "Default: gathin23/cleanyourtv",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFFE7C77E),
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
-                                listOf("TV Live Visual", "Auto Error-Fix", "150s Safe Undo").forEach { chip ->
+                                listOf("Verify-Before-Disable", "Real Exit Codes", "150s Safe Undo").forEach { chip ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
@@ -263,6 +292,140 @@ fun ThemeAndLauncherScreen(
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(10.dp))
+
+                            // Row of Inspect Repo + Pick Local Launcher APK
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val url = githubRepoInput.trim().ifBlank { com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
+                                        githubRepoInput = url
+                                        onSaveGitHubRepoUrl(url)
+                                        onInspectGitHubRepo(url)
+                                    },
+                                    enabled = !uiState.isInspectingRepo && !uiState.allCleanState.isRunning,
+                                    modifier = Modifier.weight(1f).testTag("github_repo_inspect_button")
+                                ) {
+                                    if (uiState.isInspectingRepo) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Inspecting...")
+                                    } else {
+                                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Inspect Repo")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { localApkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
+                                    enabled = !uiState.allCleanState.isRunning,
+                                    modifier = Modifier.weight(1f).testTag("github_pick_local_apk_button")
+                                ) {
+                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (uiState.selectedLocalLauncherApkName != null) "Change APK" else "Local .apk")
+                                }
+                            }
+
+                            // Selected Local APK pill
+                            uiState.selectedLocalLauncherApkName?.let { localName ->
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = extended.success.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, extended.success.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Local APK Ready: $localName",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extended.success,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { onSelectLocalLauncherApk(null) }) {
+                                            Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live Repo Inspection Summary + Gradle Build Command (if source-only)
+                            uiState.repoInspection?.let { info ->
+                                Spacer(Modifier.height(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("github_repo_inspection_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Repo: ${info.ownerRepo}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFE7C77E)
+                                        )
+                                        Text(
+                                            text = info.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (!info.detectedApplicationId.isNullOrBlank()) {
+                                            Text(
+                                                text = "applicationId: ${info.detectedApplicationId} • HOME=${info.hasHomeIntent} • LEANBACK=${info.hasLeanbackLauncherIntent}",
+                                                fontFamily = JetBrainsMonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (info.releaseApk == null && info.buildCommandHint.isNotBlank()) {
+                                            Spacer(Modifier.height(4.dp))
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color(0xFF0A0D14))
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = info.buildCommandHint,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF93C5FD),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        clipboard.setText(AnnotatedString(info.buildCommandHint))
+                                                        copiedGradleHint = true
+                                                    }
+                                                ) {
+                                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy build command", modifier = Modifier.size(13.dp))
+                                                    Spacer(Modifier.width(3.dp))
+                                                    Text(if (copiedGradleHint) "Copied" else "Copy", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             Spacer(Modifier.height(10.dp))
                             Button(
                                 onClick = {
@@ -285,9 +448,106 @@ fun ThemeAndLauncherScreen(
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (uiState.allCleanState.isRunning) "Running on TV (${uiState.allCleanState.progressPercent}%)..." else "Run GitHub Repo on TV",
+                                    text = if (uiState.allCleanState.isRunning) "Running on TV (${uiState.allCleanState.progressPercent}%)..." else "Install & Activate Launcher on TV",
                                     fontWeight = FontWeight.ExtraBold
                                 )
+                            }
+                        }
+                    }
+
+                    // Installed TV Launchers Switcher + Unified Profile Export/Import Card
+                    item {
+                        CartoonPopCard(borderColor = extended.glowEnd.copy(alpha = 0.6f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Filled.Home, contentDescription = null, tint = extended.glowEnd)
+                                    Column {
+                                        Text("Installed TV Launchers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            text = uiState.activeLauncherPackage?.let { "Current Home: $it" }
+                                                ?: if (uiState.connectionStatus == ConnectionStatus.CONNECTED) "Tap Refresh to query TV HOME activities" else "Connect to TV to view/switch launchers",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onRefreshInstalledLaunchers,
+                                    enabled = uiState.connectionStatus == ConnectionStatus.CONNECTED && !uiState.isBusy,
+                                    modifier = Modifier.testTag("refresh_installed_launchers_btn")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Scan", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (uiState.installedLaunchers.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    uiState.installedLaunchers.forEach { launcher ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = launcher.label + if (launcher.isDefaultHome) " (Active)" else "",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (launcher.isDefaultHome) extended.success else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = launcher.packageName,
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (!launcher.isDefaultHome) {
+                                                Button(
+                                                    onClick = { onSwitchInstalledLauncher(launcher) },
+                                                    enabled = !uiState.isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                    modifier = Modifier.testTag("switch_launcher_${launcher.packageName}")
+                                                ) {
+                                                    Text("Set Home", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { profileExporter.launch("mytv_profile_v5.json") },
+                                    modifier = Modifier.weight(1f).testTag("looks_export_profile_btn")
+                                ) {
+                                    Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Export JSON", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = { profileImporter.launch(arrayOf("application/json", "*/*")) },
+                                    modifier = Modifier.weight(1f).testTag("looks_import_profile_btn")
+                                ) {
+                                    Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Import JSON", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }

@@ -72,8 +72,10 @@ object DebloatCatalog {
         "com.android.tv.setup"
     )
 
-    fun isProtectedPackage(packageName: String): Boolean {
+    fun isProtectedPackage(packageName: String, activeLauncherPkg: String? = null): Boolean {
         val normalized = packageName.trim().lowercase()
+        if (normalized.isBlank()) return true
+        if (!activeLauncherPkg.isNullOrBlank() && normalized == activeLauncherPkg.trim().lowercase()) return true
         if (normalized in PROTECTED_EXACT_PACKAGES) return true
         return PROTECTED_KEYWORDS.any { normalized.contains(it) }
     }

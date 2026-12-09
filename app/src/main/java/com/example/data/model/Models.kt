@@ -192,6 +192,9 @@ data class TvHardwareTelemetry(
     val wifiBand: String = "--",
     val uptimeText: String = "--",
     val activeDnsMode: String = "Default",
+    val androidVersion: String = "--",
+    val sdkInt: Int = 0,
+    val foregroundActivity: String = "--",
     val bluetoothDevices: List<String> = emptyList(),
     val lowBatteryAlert: String? = null,
     val healthScore: Int = 72,
@@ -304,7 +307,38 @@ data class AdbLogEntry(
     val timestamp: String,
     val command: String,
     val output: String,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val exitCode: Int? = null,
+    val isAutoFix: Boolean = false
+)
+
+enum class NetworkPosture(val label: String) {
+    WIFI("Same Wi-Fi"),
+    HOTSPOT("Phone Hotspot"),
+    OFFLINE("Disconnected")
+}
+
+@Immutable
+data class InstalledLauncherInfo(
+    val packageName: String,
+    val componentName: String,
+    val label: String,
+    val isDefaultHome: Boolean = false,
+    val isStockLauncher: Boolean = false
+)
+
+@Immutable
+data class TvHealthSnapshot(
+    val timestamp: String,
+    val tvIp: String,
+    val freeRamMb: Int,
+    val totalRamMb: Int,
+    val storageFreeText: String,
+    val storageUsedPercent: Int,
+    val androidVersion: String,
+    val sdkInt: Int,
+    val foregroundActivity: String,
+    val healthScore: Int
 )
 
 @Immutable

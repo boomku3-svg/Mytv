@@ -39,6 +39,8 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SettingsRemote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -241,6 +244,34 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
         onDismiss = viewModel::dismissAllCleanDialog
     )
 
+    uiState.pendingRecipeConfirmation?.let { recipe ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissRecipeConfirmation,
+            title = { Text("Run ${recipe.title} on TV?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(recipe.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    recipe.steps.forEachIndexed { idx, step ->
+                        Text(
+                            text = "${idx + 1}. ${step.title}" + if (step.modifiesSystemSettings) " (modifies TV setting)" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (step.modifiesSystemSettings) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::confirmRunAutomationRecipe,
+                    modifier = Modifier.testTag("confirm_recipe_run_btn")
+                ) { Text("Run Recipe") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissRecipeConfirmation) { Text("Cancel") }
+            }
+        )
+    }
+
     val isFullScreenRoute = currentRoute == ROUTE_SETUP_GUIDE || currentRoute == ROUTE_AI_ASSISTANT
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -420,6 +451,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onStartAllClean = { viewModel.startAllCleanCleanYourTv() },
                                             onLaunchTvPreview = ::launchTvMode,
                                             onLaunchTvApp = viewModel::launchTvApp,
+                                            onRunMultiTvCheck = viewModel::runMultiTvStatusSweep,
                                             onClearLogs = viewModel::clearLogs
                                         )
                                     }
@@ -464,6 +496,12 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onToggleCartoonUi = viewModel::setCartoonUiEnabled,
                                             onApplyLauncherLook = viewModel::applyLauncherLook,
                                             onRunGitHubRepo = { repoUrl -> viewModel.startAllCleanCleanYourTv(repoUrl) },
+                                            onInspectGitHubRepo = viewModel::inspectGitHubRepo,
+                                            onSelectLocalLauncherApk = viewModel::selectLocalLauncherApk,
+                                            onRefreshInstalledLaunchers = viewModel::refreshInstalledLaunchers,
+                                            onSwitchInstalledLauncher = viewModel::switchToInstalledLauncher,
+                                            onExportUnifiedProfile = viewModel::exportDebloatProfileToUri,
+                                            onImportUnifiedProfile = viewModel::importDebloatProfileFromUri,
                                             onSaveGitHubRepoUrl = viewModel::setGithubRepoUrl,
                                             onPushCustomPhotoWallpaper = viewModel::pushCustomPhotoWallpaper,
                                             onInstallWallpaper = viewModel::installWallpaperOnTv,
@@ -492,7 +530,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onToggleLeftHanded = viewModel::setLeftHandedRemote,
                                             onSetInputMode = viewModel::setRemoteInputMode,
                                             onSendKey = viewModel::sendRemoteKey,
-                                            onSendText = viewModel::sendTextToTv,
+                                            onSendText = { text, pressEnter -> viewModel.sendTextToTv(text, pressEnter) },
                                             onAirMouseTap = viewModel::injectAirMouseTap,
                                             onToggleLiveMirrorPause = viewModel::toggleLiveMirrorPause,
                                             onRefreshLiveMirror = viewModel::refreshLiveMirrorNow,

@@ -88,7 +88,7 @@ class PreferencesRepository(private val context: Context) {
             parentalPin = prefs[Keys.PARENTAL_PIN] ?: "1234",
             homeKeyInterceptorEnabled = prefs[Keys.HOME_KEY_INTERCEPTOR] ?: false,
             buttonRemaps = decodeRemaps(prefs[Keys.BUTTON_REMAPS]),
-            githubRepoUrl = prefs[Keys.GITHUB_REPO_URL] ?: "https://github.com/Gathin23/cleanyourtv.git"
+            githubRepoUrl = prefs[Keys.GITHUB_REPO_URL] ?: "https://github.com/gathin23/cleanyourtv"
         )
     }
 
@@ -133,7 +133,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setGithubRepoUrl(url: String) {
-        val cleaned = url.trim().ifBlank { "https://github.com/Gathin23/cleanyourtv.git" }
+        val cleaned = url.trim().ifBlank { "https://github.com/gathin23/cleanyourtv" }
         context.myTvDataStore.edit { it[Keys.GITHUB_REPO_URL] = cleaned }
     }
 

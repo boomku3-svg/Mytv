@@ -98,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvAppSortOrder
@@ -120,6 +121,7 @@ import java.util.Locale
 class TvLauncherActivity : ComponentActivity() {
 
     private lateinit var preferencesRepository: PreferencesRepository
+    private val resumeSignal = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -142,6 +144,7 @@ class TvLauncherActivity : ComponentActivity() {
             ) {
                 TvLauncherRoot(
                     config = config,
+                    resumeTick = resumeSignal.intValue,
                     preferencesRepository = preferencesRepository,
                     onExitPreview = { finish() }
                 )
@@ -153,18 +156,20 @@ class TvLauncherActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         applyIntentLookExtra(intent)
+        resumeSignal.intValue += 1
     }
 
     override fun onResume() {
         super.onResume()
-        kotlinx.coroutines.MainScope().launch {
+        lifecycleScope.launch {
             preferencesRepository.syncFromExternalTvConfigIfPresent()
         }
+        resumeSignal.intValue += 1
     }
 
     private fun applyIntentLookExtra(intent: Intent?) {
         val requestedLookId = intent?.getStringExtra("look_id")
-        kotlinx.coroutines.MainScope().launch {
+        lifecycleScope.launch {
             preferencesRepository.syncFromExternalTvConfigIfPresent()
             if (!requestedLookId.isNullOrBlank()) {
                 val look = LauncherLookCatalog.byId(requestedLookId)
@@ -177,6 +182,7 @@ class TvLauncherActivity : ComponentActivity() {
 @Composable
 private fun TvLauncherRoot(
     config: ThemeAndLauncherConfig,
+    resumeTick: Int,
     preferencesRepository: PreferencesRepository,
     onExitPreview: () -> Unit
 ) {
@@ -264,7 +270,9 @@ private fun TvLauncherRoot(
         }
     }
 
-    LaunchedEffect(Unit) { allApps = TvAppLoader.loadApps(context) }
+    LaunchedEffect(resumeTick) {
+        allApps = TvAppLoader.loadApps(context)
+    }
 
     val customWallpaperBitmap by produceState<ImageBitmap?>(
         initialValue = null,
