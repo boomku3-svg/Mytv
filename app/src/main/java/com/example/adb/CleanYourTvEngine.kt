@@ -8,6 +8,7 @@ import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvBrand
 import com.example.launcher.installer.GitHubLauncherInstaller
 import com.example.launcher.installer.LauncherApkSourceKind
+import com.example.tv.CleanOsUltraStore
 import com.example.ui.theme.LauncherLookCatalog
 import com.example.ui.theme.WallpaperCatalog
 import kotlinx.coroutines.Dispatchers
@@ -146,14 +147,29 @@ class CleanYourTvEngine(
             GitHubLauncherInstaller.parseOwnerRepo(rawUrl)
     }
 
-    fun initialSteps(repoLabel: String = "gathin23/cleanyourtv"): List<AllCleanStep> = listOf(
+    fun initialSteps(
+        repoLabel: String = "gathin23/cleanyourtv",
+        directMyTvLauncherOnly: Boolean = false,
+        forceBuiltInMyTvLauncher: Boolean = false
+    ): List<AllCleanStep> = listOf(
         AllCleanStep(0, "Verify ADB & save pre-change restore point"),
-        AllCleanStep(1, "Inspect GitHub repo & acquire launcher APK ($repoLabel)"),
+        AllCleanStep(
+            1,
+            when {
+                directMyTvLauncherOnly -> "Prepare Built-In MyTV CleanOS Ultra 3D Launcher APK"
+                forceBuiltInMyTvLauncher -> "Inspect CleanYourTV ($repoLabel) & prepare MyTV Ultra 3D APK"
+                else -> "Inspect GitHub repo & acquire launcher APK ($repoLabel)"
+            }
+        ),
         AllCleanStep(2, "Push APK to TV, run pm install & clean temp"),
         AllCleanStep(3, "Verify package, set default Home & launch on TV"),
-        AllCleanStep(4, "Post-install (a): Disable selected bloat packages"),
+        AllCleanStep(
+            4,
+            if (directMyTvLauncherOnly) "Post-install (a): Preserve apps (Direct Launcher Mode)"
+            else "Post-install (a): Disable selected bloat packages"
+        ),
         AllCleanStep(5, "Post-install (b): Apply Private DNS & cache trim"),
-        AllCleanStep(6, "Post-install (c): Sync look, theme & wallpaper"),
+        AllCleanStep(6, "Post-install (c): Sync CleanOS Ultra 3D, look, theme & wallpaper"),
         AllCleanStep(7, "Post-install (d): Verify core apps & Home key return")
     )
 
@@ -169,6 +185,8 @@ class CleanYourTvEngine(
         localApkUri: Uri? = null,
         disableStockLauncherAfterVerify: Boolean = true,
         allowUninstallOnSignatureConflict: Boolean = false,
+        forceBuiltInMyTvLauncher: Boolean = false,
+        directMyTvLauncherOnly: Boolean = false,
         reconnectIfNeeded: suspend () -> Boolean,
         onStepsReplace: (List<AllCleanStep>) -> Unit,
         onStepUpdate: (stepIdx: Int, status: AllCleanStepStatus, detail: String, autoFixNote: String?) -> Unit,
@@ -188,9 +206,14 @@ class CleanYourTvEngine(
             "gathin23" to "cleanyourtv"
         }
         val ownerRepo = "$owner/$repo"
-        onRepoLabel(ownerRepo, 0)
+        val pipelineLabel = when {
+            directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
+            forceBuiltInMyTvLauncher -> "$ownerRepo + MyTV Ultra 3D"
+            else -> ownerRepo
+        }
+        onRepoLabel(pipelineLabel, 0)
 
-        val steps = initialSteps(ownerRepo).toMutableList()
+        val steps = initialSteps(ownerRepo, directMyTvLauncherOnly, forceBuiltInMyTvLauncher).toMutableList()
         onStepsReplace(steps.toList())
 
         fun markStep(idx: Int, status: AllCleanStepStatus, detail: String = "", autoFix: String? = null) {
@@ -257,8 +280,8 @@ class CleanYourTvEngine(
             if (!tvCompanionInstalled) return
             runCatching {
                 val payload = JSONObject().apply {
-                    put("header", "CLEAN YOUR TV")
-                    put("repo", ownerRepo)
+                    put("header", if (directMyTvLauncherOnly) "MYTV ULTRA 3D" else "CLEAN YOUR TV")
+                    put("repo", pipelineLabel)
                     put("headline", headline)
                     put("subtitle", if (finished) "All clean! Launching your new Home screen..." else "Keep the TV on. Your phone shows the details.")
                     put("percent", percent.coerceIn(0, 100))
@@ -270,10 +293,10 @@ class CleanYourTvEngine(
                 adbClient.pushBytes(payload, "${SafeDebloatEngine.TV_MYTV_DIR}/clean_progress.json")
                 if (launchActivity && !finished) {
                     val safeHeadline = headline.replace("\"", "").replace("'", "").take(48)
-                    val safeRepo = ownerRepo.replace("\"", "").replace("'", "").take(48)
+                    val safeRepo = pipelineLabel.replace("\"", "").replace("'", "").take(48)
                     adbClient.shellWithExitCode(
                         "am start -n $TV_PROGRESS_ACTIVITY_COMPONENT " +
-                            "--es header \"CLEAN YOUR TV\" " +
+                            "--es header \"${if (directMyTvLauncherOnly) "MYTV ULTRA 3D" else "CLEAN YOUR TV"}\" " +
                             "--es repo \"$safeRepo\" " +
                             "--es headline \"$safeHeadline\" " +
                             "--ei percent ${percent.coerceIn(0, 100)} " +
@@ -285,7 +308,7 @@ class CleanYourTvEngine(
 
         if (tvCompanionInstalled) {
             pushTvProgressOverlay(
-                headline = "Restore point saved — inspecting repo...",
+                headline = if (directMyTvLauncherOnly) "Restore point saved — preparing MyTV Ultra 3D..." else "Restore point saved — inspecting repo...",
                 percent = 10,
                 restorePointReady = true,
                 launchActivity = true
@@ -296,25 +319,58 @@ class CleanYourTvEngine(
         // =========================================================================
         // PHASE 1: Inspect GitHub Repo & Acquire Real Launcher APK
         // =========================================================================
-        onProgressPercent(12, "Inspecting $ownerRepo & acquiring launcher APK...")
-        markStep(1, AllCleanStepStatus.RUNNING, "Checking Releases & Gradle/Manifest in $ownerRepo...")
+        onProgressPercent(
+            12,
+            if (directMyTvLauncherOnly) "Preparing Built-In MyTV CleanOS Ultra 3D Home APK..."
+            else "Inspecting $ownerRepo & acquiring launcher APK..."
+        )
+        markStep(
+            1,
+            AllCleanStepStatus.RUNNING,
+            if (directMyTvLauncherOnly) "Verifying Built-In MyTV CleanOS Ultra 3D Home APK..."
+            else "Checking Releases & Gradle/Manifest in $ownerRepo..."
+        )
 
-        val inspection = launcherInstaller.inspectRepository(repoUrl) { tag, msg, isErr, code ->
-            onLog(tag, msg, isErr, false, code)
+        val inspection = if (directMyTvLauncherOnly) {
+            null
+        } else {
+            launcherInstaller.inspectRepository(repoUrl) { tag, msg, isErr, code ->
+                onLog(tag, msg, isErr, false, code)
+            }
         }
-        val parsedRepo = fetchAndParseGitHubRepository(owner, repo) { tag, msg, isErr, isFix ->
-            if (isFix) autoFixCount++
-            onLog(tag, msg, isErr, isFix, null)
+        val parsedRepo = if (directMyTvLauncherOnly) {
+            ParsedGitHubRepoRules(
+                ownerRepo = "MyTV CleanOS Ultra 3D",
+                filesParsed = 1,
+                packageTargets = emptyList(),
+                requestedAnimationScale = 0.5f,
+                enableAppsOnly = false,
+                enableAdGuardDns = false,
+                preferAppleTvCleanHome = true,
+                launcherHeaderTitle = "MYTV CLEANOS ULTRA 3D",
+                usedOfflineFallback = false
+            )
+        } else {
+            fetchAndParseGitHubRepository(owner, repo) { tag, msg, isErr, isFix ->
+                if (isFix) autoFixCount++
+                onLog(tag, msg, isErr, isFix, null)
+            }
         }
         onRepoLabel(
-            if (parsedRepo.usedOfflineFallback) "$ownerRepo (local rules)" else "$ownerRepo (${parsedRepo.filesParsed} files)",
+            when {
+                directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D (Direct Default Home)"
+                forceBuiltInMyTvLauncher -> "$ownerRepo + MyTV CleanOS Ultra 3D"
+                parsedRepo.usedOfflineFallback -> "$ownerRepo (local rules)"
+                else -> "$ownerRepo (${parsedRepo.filesParsed} files)"
+            },
             parsedRepo.filesParsed
         )
 
         val acquiredResult = launcherInstaller.acquireLauncherApk(
             inspection = inspection,
-            localApkUri = localApkUri,
+            localApkUri = if (forceBuiltInMyTvLauncher || directMyTvLauncherOnly) null else localApkUri,
             allowBuiltinFallback = true,
+            forceBuiltInMyTvLauncher = forceBuiltInMyTvLauncher || directMyTvLauncherOnly,
             onProgress = { msg, p -> onProgressPercent(12 + (p * 14).toInt(), msg) },
             onLog = { tag, msg, isErr, code ->
                 val isFix = tag.contains("Auto-Fix", ignoreCase = true)
@@ -335,7 +391,12 @@ class CleanYourTvEngine(
         }
         val acquiredApk = acquiredResult.getOrThrow()
         val activeLauncherPkg = acquiredApk.packageName
-        onLauncherResolved(activeLauncherPkg, acquiredApk.sourceKind.label)
+        val resolvedSourceLabel = when {
+            directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
+            forceBuiltInMyTvLauncher -> "CleanYourTV + MyTV Ultra 3D Home"
+            else -> acquiredApk.sourceKind.label
+        }
+        onLauncherResolved(activeLauncherPkg, resolvedSourceLabel)
 
         // Safely clean up any mistakenly installed non-TV phone controller APK (e.g. tv.cleanyour.app)
         val removedPhoneApks = launcherInstaller.cleanupNonTvPhoneApks { tag, msg, isErr, code ->
@@ -344,12 +405,18 @@ class CleanYourTvEngine(
             onLog(tag, msg, isErr, isFix, code)
         }
 
-        val skippedPhoneRepo = inspection.releaseApk != null && inspection.manifestPath != null && !inspection.hasHomeIntent
+        val skippedPhoneRepo = inspection?.releaseApk != null && inspection.manifestPath != null && !inspection.hasHomeIntent
         markStep(
             1,
-            if (acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) AllCleanStepStatus.AUTO_FIXED else AllCleanStepStatus.DONE,
-            "${acquiredApk.sourceKind.label}: $activeLauncherPkg" + if (removedPhoneApks > 0) " • Cleaned $removedPhoneApks phone APK" else "",
+            if (!forceBuiltInMyTvLauncher && !directMyTvLauncherOnly && acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) {
+                AllCleanStepStatus.AUTO_FIXED
+            } else {
+                AllCleanStepStatus.DONE
+            },
+            "$resolvedSourceLabel: $activeLauncherPkg" + if (removedPhoneApks > 0) " • Cleaned $removedPhoneApks phone APK" else "",
             when {
+                directMyTvLauncherOnly -> "Direct Default Home: MyTV CleanOS Ultra 3D"
+                forceBuiltInMyTvLauncher -> "Dual Install: CleanYourTV rules + MyTV CleanOS Ultra 3D Home"
                 skippedPhoneRepo -> "Repo APK is a phone app (HOME=false); switched to Built-In Glass TV Home"
                 acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER -> "Repo is source-only; using Built-In Glass TV Home"
                 else -> null
@@ -413,7 +480,7 @@ class CleanYourTvEngine(
                 afterRamMb = beforeRamMb,
                 detectedStockLauncher = installResult.detectedStockLauncher,
                 resolvedLauncherPackage = activeLauncherPkg,
-                launcherSourceLabel = acquiredApk.sourceKind.label,
+                launcherSourceLabel = resolvedSourceLabel,
                 launcherActivated = false,
                 coreAppsVerified = false,
                 summary = installResult.message,
@@ -463,7 +530,7 @@ class CleanYourTvEngine(
                 afterRamMb = beforeRamMb,
                 detectedStockLauncher = installResult.detectedStockLauncher,
                 resolvedLauncherPackage = activeLauncherPkg,
-                launcherSourceLabel = acquiredApk.sourceKind.label,
+                launcherSourceLabel = resolvedSourceLabel,
                 launcherActivated = false,
                 coreAppsVerified = false,
                 summary = fgErr,
@@ -500,15 +567,31 @@ class CleanYourTvEngine(
             .toSet()
 
         // Only explicitly selected rules (filtered through Anti-Brick Shield + activeLauncherPkg guard)
-        val explicitSafeTargets = selectedDebloatPackages
-            .distinct()
-            .filterNot { DebloatCatalog.isProtectedPackage(it, activeLauncherPkg = activeLauncherPkg) }
-            .filterNot { it in DebloatCatalog.STOCK_LAUNCHER_PACKAGES }
-            .filter { it in enabledNowSet }
+        val explicitSafeTargets = if (directMyTvLauncherOnly) {
+            emptyList()
+        } else {
+            selectedDebloatPackages
+                .distinct()
+                .filterNot { DebloatCatalog.isProtectedPackage(it, activeLauncherPkg = activeLauncherPkg) }
+                .filterNot { it in DebloatCatalog.STOCK_LAUNCHER_PACKAGES }
+                .filter { it in enabledNowSet }
+        }
 
         if (explicitSafeTargets.isEmpty()) {
-            markStep(4, AllCleanStepStatus.DONE, "No active selected bloat packages to disable")
-            onLog("Post-Install Debloat", "0 active selected bloat packages needed disabling.", false, false, 0)
+            markStep(
+                4,
+                AllCleanStepStatus.DONE,
+                if (directMyTvLauncherOnly) "Direct MyTV Launcher mode — all packages kept untouched"
+                else "No active selected bloat packages to disable"
+            )
+            onLog(
+                "Post-Install Debloat",
+                if (directMyTvLauncherOnly) "Direct MyTV CleanOS Ultra 3D Launcher install — skipped bloatware disable."
+                else "0 active selected bloat packages needed disabling.",
+                false,
+                false,
+                0
+            )
         } else {
             explicitSafeTargets.forEachIndexed { idx, pkg ->
                 val pct = 66 + ((idx + 1) * 14 / explicitSafeTargets.size.coerceAtLeast(1))
@@ -566,24 +649,31 @@ class CleanYourTvEngine(
             dnsNote
         )
 
-        // 4c) Apply selected launcher look/theme/wallpaper if supported
-        onProgressPercent(91, "Post-install (c): Applying look, theme & wallpaper...")
-        pushTvProgressOverlay("Applying ${cleanHomeLook.name} Home look...", 91, restorePointReady = true)
-        markStep(6, AllCleanStepStatus.RUNNING, "Syncing ${cleanHomeLook.name} & wallpaper...")
+        // 4c) Apply selected launcher look/theme/wallpaper + CleanOS Ultra 3D settings
+        onProgressPercent(91, "Post-install (c): Syncing CleanOS Ultra 3D, look, theme & wallpaper...")
+        pushTvProgressOverlay("Applying CleanOS TV Ultra 3D Home...", 91, restorePointReady = true)
+        markStep(6, AllCleanStepStatus.RUNNING, "Syncing CleanOS Ultra 3D & ${cleanHomeLook.name}...")
         if (acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER) {
             val wp = WallpaperCatalog.byId(cleanHomeLook.wallpaperId)
             val jpegBytes = runCatching { WallpaperCatalog.renderToJpegBytes(context, wp) }.getOrNull()
+            adbClient.shellWithExitCode("mkdir -p ${SafeDebloatEngine.TV_APP_FILES_DIR} ${SafeDebloatEngine.TV_MYTV_DIR}")
             val syncedCfg = if (jpegBytes != null && jpegBytes.isNotEmpty()) {
                 val remoteWp = "${SafeDebloatEngine.TV_APP_FILES_DIR}/wallpaper.jpg"
-                adbClient.shellWithExitCode("mkdir -p ${SafeDebloatEngine.TV_APP_FILES_DIR} ${SafeDebloatEngine.TV_MYTV_DIR}")
                 adbClient.pushBytes(jpegBytes, remoteWp)
                 adbClient.pushBytes(jpegBytes, "${SafeDebloatEngine.TV_MYTV_DIR}/wallpaper.jpg")
                 repoHomeConfig.copy(customWallpaperPath = remoteWp)
             } else {
                 repoHomeConfig
             }
+            // Push CleanOS Ultra 3D config JSON to TV for instant 3D & Liquid Sliding Glass sync
+            runCatching {
+                val cleanOsJson = CleanOsUltraStore.toJson(CleanOsUltraStore.load(context)).toByteArray(Charsets.UTF_8)
+                adbClient.pushBytes(cleanOsJson, "${SafeDebloatEngine.TV_APP_FILES_DIR}/cleanos_ultra_3d.json")
+                adbClient.pushBytes(cleanOsJson, "${SafeDebloatEngine.TV_MYTV_DIR}/cleanos_ultra_3d.json")
+                onLog("CleanOS Ultra 3D Sync", "Pushed cleanos_ultra_3d.json (Liquid Sliding Glass + 3D Stage + 12 Themes) to TV", false, false, 0)
+            }
             debloatEngine.syncConfigToTv(syncedCfg) { cmd, out, isErr -> onLog(cmd, out, isErr, false, if (isErr) 1 else 0) }
-            markStep(6, AllCleanStepStatus.DONE, "Applied ${cleanHomeLook.name} look & HD wallpaper")
+            markStep(6, AllCleanStepStatus.DONE, "Synced CleanOS Ultra 3D + ${cleanHomeLook.name} & HD wallpaper")
         } else {
             markStep(6, AllCleanStepStatus.SKIPPED, "External launcher manages its own built-in theme")
             onLog("Post-Install Theme", "External launcher ($activeLauncherPkg) uses its own native theme.", false, false, 0)
@@ -673,10 +763,16 @@ class CleanYourTvEngine(
             afterRamMb = afterRamMb,
             detectedStockLauncher = installResult.detectedStockLauncher,
             resolvedLauncherPackage = activeLauncherPkg,
-            launcherSourceLabel = acquiredApk.sourceKind.label,
+            launcherSourceLabel = resolvedSourceLabel,
             launcherActivated = true,
             coreAppsVerified = verifiedCoreLabels.isNotEmpty(),
-            summary = "Installed & verified $activeLauncherPkg • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+            summary = if (directMyTvLauncherOnly) {
+                "Installed MyTV CleanOS Ultra 3D as default TV Home • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+            } else if (forceBuiltInMyTvLauncher) {
+                "Installed CleanYourTV + MyTV CleanOS Ultra 3D Home • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+            } else {
+                "Installed & verified $activeLauncherPkg • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+            }
         )
     }
 

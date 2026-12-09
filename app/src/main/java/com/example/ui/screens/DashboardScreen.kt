@@ -124,6 +124,8 @@ fun DashboardScreen(
     onOpenThemeStudio: () -> Unit,
     onRunQuickOtaAudit: () -> Unit,
     onStartAllClean: () -> Unit,
+    onInstallMyTvLauncherDefault: () -> Unit = {},
+    onInstallCleanYourTvPlusMyTv: () -> Unit = {},
     onLaunchTvPreview: () -> Unit,
     onLaunchTvApp: (String) -> Unit,
     onRunMultiTvCheck: () -> Unit,
@@ -171,6 +173,132 @@ fun DashboardScreen(
                     }
                 }
             )
+        }
+
+        // 1B. CleanOS TV Ultra 3D — Dual Default Home Launcher Installer Card (MyTV Launcher & CleanYourTV + MyTV Launcher)
+        item {
+            CartoonPopCard(borderColor = extended.glowStart) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = extended.glowStart.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, extended.glowStart.copy(alpha = 0.55f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Tv,
+                                    contentDescription = "CleanOS TV Ultra 3D",
+                                    tint = extended.glowStart,
+                                    modifier = Modifier.padding(9.dp).size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "CleanOS TV Ultra 3D • Default Home Launcher",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Liquid Sliding Glass • Spatial 3D Stage • 12 Studio & OLED Themes • All 29 Looks",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = extended.success.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, extended.success.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "v4.9.0 ULTRA",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = extended.success,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Choose how to install your default TV Home screen: install only your built-in MyTV CleanOS Ultra 3D Home Launcher, or install CleanYourTV optimization + MyTV Launcher together.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // Two requested install buttons:
+                    // Button 1: MyTV Launcher (installs own default Home screen launcher directly)
+                    // Button 2: CleanYourTV + MyTV Launcher (installs both CleanYourTV + MyTV Launcher together)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onInstallMyTvLauncherDefault,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_install_mytv_launcher_btn")
+                        ) {
+                            Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "MyTV Launcher",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = onInstallCleanYourTvPlusMyTv,
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .testTag("home_install_cleanyourtv_plus_mytv_btn")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "CleanYourTV + MyTV Launcher",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalButton(
+                            onClick = onLaunchTvPreview,
+                            modifier = Modifier.testTag("home_preview_cleanos_ultra_btn")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Preview CleanOS Ultra 3D Home", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = onOpenThemeStudio,
+                            modifier = Modifier.testTag("home_open_29_looks_btn")
+                        ) {
+                            Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("29 Looks & Themes", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
         }
 
         // 2. Smart Wi-Fi Guard (if phone is off Wi-Fi)

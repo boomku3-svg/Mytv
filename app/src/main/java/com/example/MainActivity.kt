@@ -454,6 +454,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onOpenThemeStudio = { navigateToTab(ROUTE_THEMES) },
                                             onRunQuickOtaAudit = viewModel::runPostUpdateAudit,
                                             onStartAllClean = { viewModel.startAllCleanCleanYourTv() },
+                                            onInstallMyTvLauncherDefault = viewModel::installMyTvLauncherAsDefaultHome,
+                                            onInstallCleanYourTvPlusMyTv = viewModel::installCleanYourTvPlusMyTvLauncher,
                                             onLaunchTvPreview = ::launchTvMode,
                                             onLaunchTvApp = viewModel::launchTvApp,
                                             onRunMultiTvCheck = viewModel::runMultiTvStatusSweep,

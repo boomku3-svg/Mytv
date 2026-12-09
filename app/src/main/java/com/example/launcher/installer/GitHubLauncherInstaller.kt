@@ -419,9 +419,41 @@ class GitHubLauncherInstaller(
         inspection: GitHubRepoInspection?,
         localApkUri: Uri?,
         allowBuiltinFallback: Boolean = true,
+        forceBuiltInMyTvLauncher: Boolean = false,
         onProgress: (String, Float) -> Unit,
         onLog: (tag: String, msg: String, isError: Boolean, exitCode: Int?) -> Unit
     ): Result<AcquiredLauncherApk> = withContext(Dispatchers.IO) {
+        if (forceBuiltInMyTvLauncher) {
+            onProgress("Preparing MyTV CleanOS Ultra 3D Home Launcher APK...", 0.15f)
+            val selfApk = File(context.applicationInfo.sourceDir)
+            if (!selfApk.exists() || selfApk.length() < 10_000L) {
+                return@withContext Result.failure(IllegalStateException("Built-in MyTV CleanOS Ultra 3D APK binary not found on phone (${selfApk.absolutePath})."))
+            }
+            val verifiedSelf = verifyApkFile(selfApk)
+                ?: return@withContext Result.failure(IllegalStateException("Built-in MyTV CleanOS Ultra 3D APK failed archive verification (${selfApk.absolutePath})."))
+            val splitFiles = context.applicationInfo.splitSourceDirs
+                ?.map { File(it) }
+                ?.filter { it.exists() && it.length() > 0L }
+                .orEmpty()
+            val splitInfo = if (splitFiles.isNotEmpty()) " (+${splitFiles.size} split APKs)" else " (${selfApk.length() / 1024} KB)"
+            onLog(
+                "MyTV Ultra 3D Source",
+                "Selected Built-In MyTV CleanOS Ultra 3D Home Launcher (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
+                false,
+                0
+            )
+            return@withContext Result.success(
+                AcquiredLauncherApk(
+                    sourceKind = LauncherApkSourceKind.BUILTIN_TV_LAUNCHER,
+                    apkFile = selfApk,
+                    packageName = verifiedSelf.first,
+                    displayLabel = "MyTV CleanOS Ultra 3D Home",
+                    versionName = verifiedSelf.second,
+                    isTemporaryCacheFile = false,
+                    splitApkFiles = splitFiles
+                )
+            )
+        }
         // Priority 1: User-selected local APK file
         if (localApkUri != null) {
             onProgress("Verifying selected local launcher APK...", 0.15f)

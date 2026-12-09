@@ -1587,9 +1587,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun installMyTvLauncherAsDefaultHome() {
+        startAllCleanCleanYourTv(
+            forceBuiltInMyTvLauncher = true,
+            directMyTvLauncherOnly = true
+        )
+    }
+
+    fun installCleanYourTvPlusMyTvLauncher() {
+        startAllCleanCleanYourTv(
+            forceBuiltInMyTvLauncher = true,
+            directMyTvLauncherOnly = false
+        )
+    }
+
     fun startAllCleanCleanYourTv(
         repoUrlOverride: String? = null,
-        allowUninstallOnSignatureConflict: Boolean = false
+        allowUninstallOnSignatureConflict: Boolean = false,
+        forceBuiltInMyTvLauncher: Boolean = false,
+        directMyTvLauncherOnly: Boolean = false
     ) {
         if (_uiState.value.allCleanState.isRunning) return
         allCleanJob?.cancel()
@@ -1601,8 +1617,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         allCleanJob = viewModelScope.launch {
             preferencesRepository.setGithubRepoUrl(activeRepoUrl)
-            val parsedLabel = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
-                ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+            val parsedLabel = when {
+                directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
+                forceBuiltInMyTvLauncher -> {
+                    val base = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
+                        ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+                    "$base + MyTV Ultra 3D"
+                }
+                else -> CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
+                    ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+            }
 
             // Auto-reconnect to last saved TV if currently disconnected
             if (!adbClient.isConnected) {
@@ -1621,7 +1645,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentStepTitle = "Reconnecting to ${lastTv.friendlyName}...",
                             repoUrl = activeRepoUrl,
                             repoSourceLabel = parsedLabel,
-                            steps = cleanYourTvEngine.initialSteps(parsedLabel)
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher)
                         )
                     )
                 }
@@ -1655,7 +1679,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentStepTitle = "Starting $parsedLabel on $tvLabel...",
                             repoUrl = activeRepoUrl,
                             repoSourceLabel = parsedLabel,
-                            steps = cleanYourTvEngine.initialSteps(parsedLabel)
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher)
                         )
                     )
                 }
@@ -1678,6 +1702,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 localApkUri = selectedLocalLauncherApkUri,
                 disableStockLauncherAfterVerify = true,
                 allowUninstallOnSignatureConflict = allowUninstallOnSignatureConflict,
+                forceBuiltInMyTvLauncher = forceBuiltInMyTvLauncher,
+                directMyTvLauncherOnly = directMyTvLauncherOnly,
                 reconnectIfNeeded = {
                     val rec = adbClient.connect(tvIp, tvPort) {}
                     rec is AdbConnectResult.Connected

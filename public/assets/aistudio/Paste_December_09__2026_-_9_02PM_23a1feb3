@@ -1,0 +1,2582 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CleanOS TV Ultra 3D — Smart TV Launcher & Remote</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --glass-blur: 14px;
+      --glass-opacity: 0.16;
+      --glass-border-alpha: 0.68;
+      --glass-specular: 0.45;
+      --card-radius: 16px;
+      --grid-gap: 16px;
+      --anim-speed: 1;
+      --spring-bounce: 0.36;
+      --aura-intensity: 0.55;
+      --accent-color: #38bdf8;
+      --ambient-color: rgba(239, 68, 68, 0.45);
+      --depth-3d: 26px;
+      --icon-scale: 1;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at 50% 15%, #161821 0%, #090a0f 55%, #040507 100%);
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Master "All Animations OFF" Mode */
+    body.animations-off *,
+    body.animations-off *::before,
+    body.animations-off *::after {
+      transition: none !important;
+      animation: none !important;
+      scroll-behavior: auto !important;
+    }
+
+    /* Ambient Studio Wall Backlight Bleed */
+    #tvAmbientGlow {
+      position: absolute;
+      inset: -18px;
+      border-radius: 36px;
+      background: radial-gradient(circle at 50% 45%, var(--ambient-color), transparent 72%);
+      filter: blur(36px);
+      opacity: var(--aura-intensity);
+      transition: background calc(0.65s / var(--anim-speed)) ease, opacity 0.4s ease;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* OLED TV Bezel & Chassis */
+    #tvChassis {
+      position: relative;
+      z-index: 10;
+      background: linear-gradient(145deg, #1e212b 0%, #0d0f14 50%, #050608 100%);
+      border: 2px solid rgba(255, 255, 255, 0.12);
+      box-shadow:
+        0 25px 60px -15px rgba(0, 0, 0, 0.92),
+        inset 0 1px 1px rgba(255, 255, 255, 0.22);
+      border-radius: 22px;
+      padding: 8px;
+      transition: transform 0.35s ease;
+    }
+
+    /* TV Inner Viewport */
+    #tvScreen {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      min-height: 330px;
+      max-height: 58vh;
+      border-radius: 15px;
+      overflow: hidden;
+      background: #08090d;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: background 0.5s ease, filter 0.3s ease;
+    }
+
+    /* TV Power Off OLED Collapse Animation */
+    #tvScreen.tv-powered-off #tvContentLayer {
+      opacity: 0;
+      transform: scaleY(0.005) scaleX(0.65);
+      filter: brightness(4);
+      pointer-events: none;
+    }
+    #tvContentLayer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: opacity calc(0.35s / var(--anim-speed)) ease,
+                  transform calc(0.42s / var(--anim-speed)) cubic-bezier(0.22, 1, 0.36, 1),
+                  filter 0.3s ease;
+      transform-origin: center center;
+    }
+
+    /* Theme Backgrounds */
+    .theme-oled-kali { background: #020203 !important; }
+    .theme-walnut-studio {
+      background: radial-gradient(circle at 50% 0%, #2b1d14 0%, #120c08 55%, #070504 100%) !important;
+    }
+    .theme-midnight-obsidian {
+      background: radial-gradient(circle at 50% 10%, #171c2b 0%, #090b10 65%, #040508 100%) !important;
+    }
+    .theme-deep-sapphire {
+      background: radial-gradient(circle at 20% 15%, #0c2d4d 0%, #061324 55%, #030811 100%) !important;
+    }
+    .theme-emerald-matrix {
+      background: radial-gradient(circle at 50% 0%, #083326 0%, #041712 60%, #020a08 100%) !important;
+    }
+    .theme-crimson-cinema {
+      background: radial-gradient(circle at 50% 15%, #3b0d14 0%, #170508 60%, #080203 100%) !important;
+    }
+    .theme-cyberpunk-violet {
+      background: linear-gradient(135deg, #1b0b33 0%, #0d1326 50%, #240928 100%) !important;
+    }
+    .theme-arctic-frost {
+      background: linear-gradient(160deg, #1e293b 0%, #0f172a 60%, #020617 100%) !important;
+    }
+    .theme-gold-luxury {
+      background: radial-gradient(circle at 50% 0%, #2e2410 0%, #120e06 60%, #060502 100%) !important;
+    }
+    .theme-sunset-amber {
+      background: linear-gradient(145deg, #33160c 0%, #170a08 55%, #080404 100%) !important;
+    }
+    .theme-aurora-borealis {
+      background: radial-gradient(circle at 80% 10%, #0d3b3e 0%, #141936 50%, #070914 100%) !important;
+    }
+    .theme-carbon-graphite {
+      background: repeating-linear-gradient(45deg, #0d0f12 0px, #0d0f12 4px, #111418 4px, #111418 8px) !important;
+    }
+
+    /* Subtle Wallpaper Overlay Pattern */
+    #wallpaperPattern {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.25;
+      z-index: 1;
+      transition: opacity 0.4s ease;
+    }
+    .pattern-dots {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+      background-size: 22px 22px;
+    }
+    .pattern-grid {
+      background-image: linear-gradient(to right, rgba(255,255,255,0.06) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .pattern-aurora::before {
+      content: '';
+      position: absolute;
+      inset: -30%;
+      background: conic-gradient(from 90deg at 50% 50%, rgba(56,189,248,0.16), rgba(168,85,247,0.16), rgba(16,185,129,0.16), rgba(56,189,248,0.16));
+      filter: blur(55px);
+      animation: auroraSpin 18s linear infinite;
+    }
+    @keyframes auroraSpin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Scrollable Launcher Stage */
+    #launcherScrollArea {
+      position: relative;
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 6px 22px 26px 22px;
+      z-index: 5;
+      scrollbar-width: none;
+    }
+    #launcherScrollArea::-webkit-scrollbar { display: none; }
+
+    /* =====================================================================
+       LIQUID SLIDING GLASS FOCUS INDICATOR (Matches Reference Photo 47087!)
+       ===================================================================== */
+    #slidingGlassFocus {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 120px;
+      height: 70px;
+      border-radius: var(--card-radius);
+      pointer-events: none;
+      z-index: 30;
+      backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+      background: linear-gradient(
+        135deg,
+        rgba(255, 255, 255, calc(var(--glass-opacity) + 0.14)) 0%,
+        rgba(255, 255, 255, calc(var(--glass-opacity) * 0.45)) 48%,
+        rgba(255, 255, 255, calc(var(--glass-opacity) + 0.08)) 100%
+      );
+      border: 1.5px solid rgba(255, 255, 255, var(--glass-border-alpha));
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.55),
+        inset 0 1.5px 2px rgba(255, 255, 255, var(--glass-specular)),
+        inset 0 -1.5px 3px rgba(255, 255, 255, 0.18),
+        0 0 22px var(--ambient-color);
+      transition:
+        transform calc(0.34s / var(--anim-speed)) cubic-bezier(0.22, 1.24, 0.36, 1),
+        width calc(0.32s / var(--anim-speed)) cubic-bezier(0.22, 1, 0.36, 1),
+        height calc(0.32s / var(--anim-speed)) cubic-bezier(0.22, 1, 0.36, 1),
+        border-radius calc(0.28s / var(--anim-speed)) ease,
+        opacity 0.2s ease,
+        box-shadow 0.35s ease;
+      will-change: transform, width, height;
+    }
+
+    /* Specular Light Glare Sweep Across the Moving Glass Lens */
+    #slidingGlassFocus::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: linear-gradient(
+        115deg,
+        transparent 15%,
+        rgba(255, 255, 255, calc(var(--glass-specular) * 0.85)) 45%,
+        rgba(255, 255, 255, 0.1) 55%,
+        transparent 80%
+      );
+      opacity: 0.75;
+      pointer-events: none;
+    }
+
+    /* Sliding Glass Style Variants */
+    #slidingGlassFocus.glass-prismatic {
+      border: 1.5px solid rgba(186, 230, 253, 0.9);
+      box-shadow:
+        0 12px 32px rgba(56, 189, 248, 0.35),
+        inset 0 0 16px rgba(255, 255, 255, 0.35),
+        inset 2px 0 8px rgba(244, 114, 182, 0.35),
+        inset -2px 0 8px rgba(56, 189, 248, 0.35);
+    }
+    #slidingGlassFocus.glass-neon {
+      background: rgba(255, 255, 255, 0.06);
+      border: 2px solid var(--accent-color);
+      box-shadow: 0 0 18px var(--accent-color), inset 0 0 12px var(--accent-color);
+    }
+    #slidingGlassFocus.glass-vapor {
+      backdrop-filter: blur(22px) brightness(1.18);
+      background: rgba(255, 255, 255, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+    }
+    #slidingGlassFocus.glass-minimal {
+      backdrop-filter: none;
+      background: transparent;
+      border: 2px solid rgba(255, 255, 255, 0.92);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    }
+    #slidingGlassFocus.glass-holographic {
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(232,121,249,0.22), rgba(250,204,21,0.18));
+      border: 1.5px solid rgba(255, 255, 255, 0.8);
+    }
+
+    /* Hero Dock Container (Matches Reference Image Rounded Dark Frosted Dock) */
+    #heroDockWrapper {
+      position: relative;
+      border-radius: 22px;
+      padding: 10px 12px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 30px rgba(0, 0, 0, 0.4);
+      backdrop-filter: blur(10px);
+      transition: all 0.3s ease;
+    }
+    #heroDockWrapper.dock-transparent {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      padding: 4px 0;
+    }
+    #heroDockWrapper.dock-neon {
+      background: rgba(15, 23, 42, 0.45);
+      border: 1px solid var(--accent-color);
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.16);
+    }
+    #heroDockWrapper.dock-elevated {
+      background: rgba(255, 255, 255, 0.085);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    /* App Card Styling & 3D Spatial Engine */
+    .app-stage-3d {
+      perspective: 1100px;
+      transform-style: preserve-3d;
+    }
+
+    .tv-app-card {
+      position: relative;
+      border-radius: var(--card-radius);
+      overflow: hidden;
+      cursor: pointer;
+      transform-style: preserve-3d;
+      transition:
+        transform calc(0.32s / var(--anim-speed)) cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow calc(0.32s / var(--anim-speed)) ease,
+        filter calc(0.32s / var(--anim-speed)) ease;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+    }
+
+    .tv-app-card .card-inner-logo {
+      transform: scale(var(--icon-scale)) translateZ(0px);
+      transition: transform calc(0.32s / var(--anim-speed)) cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* 3D UI Mode Enhancements */
+    body.mode-3d-enabled .tv-app-card.is-focused {
+      transform: translateZ(var(--depth-3d)) scale(1.055) rotateX(4deg);
+      box-shadow: 0 20px 35px rgba(0, 0, 0, 0.72);
+    }
+    body.mode-3d-enabled .tv-app-card.is-focused .card-inner-logo {
+      transform: scale(calc(var(--icon-scale) * 1.07)) translateZ(18px);
+    }
+
+    /* 3D Perspective Presets */
+    body.perspective-curved #heroAppsGrid,
+    body.perspective-curved #secondaryAppsGrid {
+      transform: perspective(1000px) rotateX(5deg);
+    }
+    body.perspective-coverflow .tv-app-card:not(.is-focused) {
+      transform: perspective(900px) rotateY(10deg) scale(0.96);
+      opacity: 0.85;
+    }
+    body.perspective-coverflow .tv-app-card.is-focused {
+      transform: perspective(900px) rotateY(0deg) translateZ(34px) scale(1.08);
+      opacity: 1;
+    }
+    body.perspective-isometric #launcherScrollArea {
+      transform: perspective(1200px) rotateX(8deg) rotateY(-3deg);
+    }
+
+    /* 20+ Focus Animation Modes */
+    body.anim-elastic .tv-app-card.is-focused { transform: scale(1.07); }
+    body.anim-magnetic .tv-app-card.is-focused { transform: translateY(-4px) scale(1.05); }
+    body.anim-levitate .tv-app-card.is-focused { animation: levitateFloat 2.2s ease-in-out infinite; }
+    @keyframes levitateFloat {
+      0%, 100% { transform: translateY(-2px) scale(1.05); }
+      50% { transform: translateY(-7px) scale(1.065); }
+    }
+    body.anim-pulse .tv-app-card.is-focused { animation: cardPulse 1.6s ease-in-out infinite; }
+    @keyframes cardPulse {
+      0%, 100% { transform: scale(1.04); }
+      50% { transform: scale(1.085); }
+    }
+    body.anim-tilt-left .tv-app-card.is-focused { transform: rotate(-2deg) scale(1.06); }
+    body.anim-tilt-right .tv-app-card.is-focused { transform: rotate(2deg) scale(1.06); }
+    body.anim-zoom-deep .tv-app-card.is-focused { transform: scale(1.11); }
+    body.anim-subtle .tv-app-card.is-focused { transform: scale(1.02); }
+    body.anim-dim-others .tv-app-card:not(.is-focused) { opacity: 0.58; filter: saturate(0.7); }
+    body.anim-blur-others .tv-app-card:not(.is-focused) { filter: blur(1.2px) brightness(0.75); }
+    body.anim-pop-shadow .tv-app-card.is-focused { transform: translateY(-5px) scale(1.06); box-shadow: 0 22px 38px rgba(0,0,0,0.85); }
+    body.anim-wobble .tv-app-card.is-focused { animation: microWobble 0.5s ease; }
+    @keyframes microWobble {
+      0% { transform: scale(1) rotate(0deg); }
+      30% { transform: scale(1.07) rotate(-1.8deg); }
+      65% { transform: scale(1.06) rotate(1.4deg); }
+      100% { transform: scale(1.05) rotate(0deg); }
+    }
+
+    /* Header Glass Pills */
+    .tv-header-pill {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      transition: background 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+    }
+    .tv-header-pill:hover,
+    .tv-header-pill.is-focused {
+      background: rgba(255, 255, 255, 0.18);
+      border-color: rgba(255, 255, 255, 0.55);
+    }
+
+    /* Blue Light Night Filter */
+    #blueLightOverlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(255, 145, 45, 0.18);
+      mix-blend-mode: multiply;
+      pointer-events: none;
+      z-index: 45;
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+    #blueLightOverlay.active { opacity: 1; }
+
+    /* =====================================================================
+       ERGONOMIC SMART TV REMOTE CONTROL (BOTTOM SECTION)
+       ===================================================================== */
+    #smartRemoteBody {
+      background: linear-gradient(165deg, #222631 0%, #14171f 52%, #0c0e13 100%);
+      border: 1.5px solid rgba(255, 255, 255, 0.11);
+      box-shadow:
+        0 24px 50px rgba(0, 0, 0, 0.85),
+        inset 0 1px 1px rgba(255, 255, 255, 0.18),
+        inset 0 -4px 12px rgba(0, 0, 0, 0.7);
+      border-radius: 34px;
+    }
+
+    .remote-btn {
+      background: linear-gradient(145deg, #272c38, #191c24);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      transition: transform 0.1s ease, background 0.15s ease, box-shadow 0.1s ease;
+      cursor: pointer;
+    }
+    .remote-btn:active,
+    .remote-btn.key-pressed {
+      transform: scale(0.91);
+      background: linear-gradient(145deg, #181b22, #242934);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.7), inset 0 2px 4px rgba(0, 0, 0, 0.6);
+    }
+
+    /* Tactile Circular D-Pad */
+    #dpadRing {
+      background: radial-gradient(circle at 35% 30%, #2d3342 0%, #181b24 72%, #11131a 100%);
+      border: 1.5px solid rgba(255, 255, 255, 0.1);
+      box-shadow:
+        0 10px 24px rgba(0, 0, 0, 0.65),
+        inset 0 2px 3px rgba(255, 255, 255, 0.14);
+    }
+    #dpadOkBtn {
+      background: linear-gradient(145deg, #333a4b, #1d212b);
+      border: 1.5px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.6), inset 0 1px 1px rgba(255, 255, 255, 0.22);
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+    #dpadOkBtn:active,
+    #dpadOkBtn.key-pressed {
+      transform: scale(0.9);
+      background: linear-gradient(145deg, #0284c7, #0369a1);
+    }
+
+    /* Custom Thin Scrollbar for Settings Drawer */
+    .settings-scroll::-webkit-scrollbar { width: 5px; }
+    .settings-scroll::-webkit-scrollbar-track { background: rgba(255,255,255,0.02); }
+    .settings-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 99px; }
+
+    /* Voice Waveform Animation */
+    .voice-bar {
+      animation: voiceWave 0.85s ease-in-out infinite alternate;
+    }
+    .voice-bar:nth-child(2) { animation-delay: 0.15s; }
+    .voice-bar:nth-child(3) { animation-delay: 0.3s; }
+    .voice-bar:nth-child(4) { animation-delay: 0.45s; }
+    .voice-bar:nth-child(5) { animation-delay: 0.2s; }
+    @keyframes voiceWave {
+      0% { height: 6px; }
+      100% { height: 26px; }
+    }
+  </style>
+</head>
+<body class="mode-3d-enabled anim-elastic flex flex-col items-center justify-between py-2.5 px-2.5 sm:px-5 gap-3">
+
+  <!-- =======================================================================
+       TOP SECTION: ULTRA-SLIM OLED SMART TV DISPLAY
+       ======================================================================= -->
+  <div class="w-full max-w-5xl relative flex flex-col items-center">
+    <!-- Dynamic Studio Wall Ambient Glow -->
+    <div id="tvAmbientGlow"></div>
+
+    <!-- OLED TV Hardware Bezel -->
+    <div id="tvChassis" class="w-full">
+      <div id="tvScreen" class="theme-walnut-studio">
+        <!-- Wallpaper Overlay Pattern -->
+        <div id="wallpaperPattern" class="pattern-dots"></div>
+        <!-- Blue Light Night Filter -->
+        <div id="blueLightOverlay"></div>
+
+        <!-- Main TV Display Content -->
+        <div id="tvContentLayer">
+          <!-- TV HEADER BAR (Matches Reference Image 47087!) -->
+          <header id="tvHeaderBar" class="relative z-20 flex items-center justify-between px-4 sm:px-7 pt-3.5 sm:pt-5 pb-2">
+            <!-- Top-Left: Greeting + Clock + Divider + Date -->
+            <div id="clockGreetingCluster" class="flex items-end gap-3 sm:gap-4">
+              <div>
+                <div id="tvGreetingText" class="text-[9px] sm:text-[11px] font-semibold tracking-[0.2em] text-slate-300/80 uppercase mb-0.5">
+                  GOOD AFTERNOON
+                </div>
+                <div class="flex items-baseline gap-1">
+                  <span id="tvClockTime" class="text-2xl sm:text-4xl font-light tracking-tight text-white leading-none">4:49</span>
+                  <span id="tvClockAmPm" class="text-[10px] sm:text-xs font-medium text-slate-300 uppercase">PM</span>
+                </div>
+              </div>
+              <div id="headerDivider" class="h-6 sm:h-8 w-[1px] bg-white/20 mb-0.5"></div>
+              <div id="tvDateText" class="text-[9px] sm:text-xs font-medium tracking-[0.14em] text-slate-300/90 uppercase mb-1">
+                WEDNESDAY 9 DECEMBER
+              </div>
+            </div>
+
+            <!-- Top-Right: Frosted Glass Pills (Inputs, Wi-Fi, Settings + Optional Badges) -->
+            <div id="headerPillsCluster" class="flex items-center gap-1.5 sm:gap-2.5">
+              <!-- Optional Weather Pill -->
+              <button id="pillWeather" data-nav-type="pill" data-pill-id="weather"
+                class="tv-header-pill hidden items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[10px] sm:text-xs font-medium text-slate-100">
+                <span>⛅</span>
+                <span>26°C</span>
+              </button>
+
+              <!-- Optional System Telemetry Pill -->
+              <button id="pillTelemetry" data-nav-type="pill" data-pill-id="telemetry"
+                class="tv-header-pill hidden items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[10px] sm:text-xs font-medium text-emerald-300">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="telemetryPillText">RAM 68% • 60FPS</span>
+              </button>
+
+              <!-- Inputs Pill -->
+              <button id="pillInputs" data-nav-type="pill" data-pill-id="inputs"
+                class="tv-header-pill flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium text-white">
+                <svg class="w-3.5 h-3.5 text-slate-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="3" y="4" width="18" height="12" rx="2" />
+                  <path d="M8 20h8M12 16v4" />
+                </svg>
+                <span id="activeInputLabel">Inputs</span>
+              </button>
+
+              <!-- Wi-Fi Pill -->
+              <button id="pillWifi" data-nav-type="pill" data-pill-id="wifi"
+                class="tv-header-pill flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium text-white">
+                <svg class="w-3.5 h-3.5 text-slate-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
+                </svg>
+                <span>Wi-Fi</span>
+              </button>
+
+              <!-- Settings Pill -->
+              <button id="pillSettings" data-nav-type="pill" data-pill-id="settings"
+                class="tv-header-pill flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-medium text-white">
+                <svg class="w-3.5 h-3.5 text-slate-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span>Settings</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- MAIN LAUNCHER WORKSPACE + LIQUID SLIDING GLASS OVERLAY -->
+          <main id="launcherScrollArea" class="app-stage-3d">
+            <!-- THE FLOATING LIQUID GLASS FOCUS LENS (Glides smoothly between apps!) -->
+            <div id="slidingGlassFocus"></div>
+
+            <!-- Optional Focused App Big Title Banner -->
+            <div id="focusedAppTitleBanner" class="hidden mb-2 px-1 flex items-center justify-between">
+              <span id="focusedAppTitleText" class="text-lg sm:text-2xl font-semibold tracking-tight text-white">YouTube</span>
+              <span id="focusedAppCategoryBadge" class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-slate-300">Streaming</span>
+            </div>
+
+            <!-- HERO DOCK CONTAINER (Top Row of 4 Featured Cards) -->
+            <section id="heroDockSection" class="mb-4 sm:mb-5">
+              <div id="heroDockWrapper">
+                <div id="heroAppsGrid" class="grid grid-cols-4 gap-2.5 sm:gap-4">
+                  <!-- Populated dynamically via JS -->
+                </div>
+              </div>
+            </section>
+
+            <!-- SECONDARY APP GRID -->
+            <section id="secondaryGridSection">
+              <div id="secondaryAppsGrid" class="grid grid-cols-4 gap-3 sm:gap-4">
+                <!-- Populated dynamically via JS -->
+              </div>
+            </section>
+          </main>
+
+          <!-- BOTTOM AUTO-UPDATE & STATUS BAR -->
+          <footer id="tvBottomAutoUpdateBar"
+            class="relative z-20 px-4 sm:px-7 py-1.5 bg-black/55 backdrop-blur-md border-t border-white/10 flex items-center justify-between text-[10px] sm:text-xs text-slate-300">
+            <div class="flex items-center gap-2 truncate">
+              <span id="autoUpdateDot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+              <span id="autoUpdateStatusText" class="truncate">
+                CleanOS <strong id="osVersionText" class="text-white">v4.8.2 Ultra</strong> • Auto-Update Active • All Apps Optimized
+              </span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="mode3dBadge" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold text-[9px] uppercase">3D UI ON</span>
+              <button id="btnQuickUpdateNow"
+                class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white font-medium text-[10px] transition">
+                Update
+              </button>
+            </div>
+          </footer>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 1: TV INPUTS SWITCHER (HDMI 1, HDMI 2 eARC, HDMI 3, LIVE TV)
+             ================================================================= -->
+        <div id="inputsOverlay" class="hidden absolute inset-0 z-40 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
+          <div class="w-full max-w-xs bg-[#141821]/95 border border-white/15 rounded-2xl p-4 shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>🔌</span> Select TV Input Source
+              </h3>
+              <button onclick="closeAllOverlays()" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-white/5">ESC</button>
+            </div>
+            <div id="inputsList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 2: WI-FI & NETWORK DIAGNOSTICS
+             ================================================================= -->
+        <div id="wifiOverlay" class="hidden absolute inset-0 z-40 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
+          <div class="w-full max-w-sm bg-[#141821]/95 border border-white/15 rounded-2xl p-4 shadow-2xl">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                <span>📶</span> Network & Wi-Fi 6E Status
+              </h3>
+              <button onclick="closeAllOverlays()" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-white/5">ESC</button>
+            </div>
+            <div class="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 mb-3 flex items-center justify-between">
+              <div>
+                <div class="text-xs font-bold text-white">CleanOS_Ultra_5G</div>
+                <div class="text-[10px] text-emerald-300">Connected • IPv6 Ready • 4ms Ping</div>
+              </div>
+              <span class="text-xs font-bold text-emerald-400">485 Mbps</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[11px] mb-3">
+              <div class="p-2 rounded-lg bg-white/5">
+                <div class="text-slate-400">DNS Shield</div>
+                <div class="font-semibold text-sky-300">Ad-Block Active</div>
+              </div>
+              <div class="p-2 rounded-lg bg-white/5">
+                <div class="text-slate-400">Signal Strength</div>
+                <div class="font-semibold text-white">-42 dBm (Excellent)</div>
+              </div>
+            </div>
+            <button onclick="runSpeedTest()" id="btnSpeedTest"
+              class="w-full py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition">
+              Run Live Speed Test
+            </button>
+          </div>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 3: SIMULATED APP LAUNCH SPLASH / PLAYER
+             ================================================================= -->
+        <div id="appLaunchOverlay" class="hidden absolute inset-0 z-40 bg-black/92 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center">
+          <div id="launchAppIconBox" class="w-20 h-20 rounded-2xl flex items-center justify-center mb-4 shadow-2xl border border-white/20"></div>
+          <h2 id="launchAppTitle" class="text-xl sm:text-2xl font-bold text-white mb-1">YouTube</h2>
+          <p id="launchAppSubtitle" class="text-xs text-slate-400 mb-4">4K HDR • Dolby Atmos • Zero-Ad Clean Stream</p>
+          <div class="w-48 h-1.5 bg-white/10 rounded-full overflow-hidden mb-5">
+            <div id="launchProgressBar" class="h-full bg-sky-400 w-3/4 rounded-full transition-all duration-500"></div>
+          </div>
+          <button onclick="closeAllOverlays()"
+            class="px-4 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold text-white border border-white/20">
+            Press BACK or HOME to Exit App
+          </button>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 4: VOICE ASSISTANT MODAL
+             ================================================================= -->
+        <div id="voiceOverlay" class="hidden absolute inset-0 z-40 bg-black/80 backdrop-blur-md flex flex-col items-center justify-center p-4 text-center">
+          <div class="flex items-center gap-1.5 h-8 mb-3">
+            <div class="voice-bar w-1.5 bg-sky-400 rounded-full"></div>
+            <div class="voice-bar w-1.5 bg-purple-400 rounded-full"></div>
+            <div class="voice-bar w-1.5 bg-emerald-400 rounded-full"></div>
+            <div class="voice-bar w-1.5 bg-amber-400 rounded-full"></div>
+            <div class="voice-bar w-1.5 bg-rose-400 rounded-full"></div>
+          </div>
+          <div class="text-sm font-bold text-white mb-1">CleanOS Voice Assistant</div>
+          <div id="voicePromptText" class="text-xs text-sky-300 mb-4">"Listening... Try a quick voice command below:"</div>
+          <div class="flex flex-wrap justify-center gap-1.5 max-w-md mb-4">
+            <button onclick="executeVoiceCmd('Open YouTube')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px]">"Open YouTube"</button>
+            <button onclick="executeVoiceCmd('Enable 3D UI')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px]">"Enable 3D UI"</button>
+            <button onclick="executeVoiceCmd('Turn Off Animations')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px]">"Turn Off Animations"</button>
+            <button onclick="executeVoiceCmd('Clean RAM')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px]">"Clean RAM"</button>
+            <button onclick="executeVoiceCmd('Kali Pure Black')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px]">"Kali Pure Black"</button>
+          </div>
+          <button onclick="closeAllOverlays()" class="text-xs text-slate-400 hover:text-white underline">Close Voice</button>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 5: AMBIENT SCREENSAVER CLOCK MODE
+             ================================================================= -->
+        <div id="screensaverOverlay" onclick="closeAllOverlays()"
+          class="hidden absolute inset-0 z-40 bg-black flex flex-col items-center justify-center cursor-pointer">
+          <div id="saverClock" class="text-5xl sm:text-7xl font-extralight tracking-wider text-white/90">4:49</div>
+          <div id="saverDate" class="text-xs tracking-[0.25em] text-slate-400 uppercase mt-2">WEDNESDAY 9 DECEMBER</div>
+          <div class="text-[10px] text-slate-600 mt-6">OLED Pixel-Shift Protection Active • Press Any Key to Wake</div>
+        </div>
+
+        <!-- =================================================================
+             OVERLAY 6: SLIDE-IN ANDROID TV SETTINGS & 100+ CUSTOMIZER DRAWER
+             ================================================================= -->
+        <aside id="settingsDrawer"
+          class="hidden absolute inset-y-0 right-0 z-50 w-full sm:w-[410px] bg-[#10131b]/95 backdrop-blur-2xl border-l border-white/15 shadow-2xl flex flex-col">
+          <!-- Drawer Top Header -->
+          <div class="px-4 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+            <div>
+              <h2 class="text-sm font-bold text-white flex items-center gap-1.5">
+                <span>⚙️</span> CleanOS Ultra 3D Settings
+              </h2>
+              <p class="text-[10px] text-slate-400">100+ Home Screen, Glass, 3D & Motion Controls</p>
+            </div>
+            <button onclick="closeAllOverlays()"
+              class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white">
+              Done ✕
+            </button>
+          </div>
+
+          <!-- MASTER "ALL ANIMATIONS OFF" QUICK BAR (Always Accessible!) -->
+          <div class="px-4 py-2.5 bg-gradient-to-r from-rose-500/15 via-amber-500/10 to-transparent border-b border-white/10 flex items-center justify-between shrink-0">
+            <div>
+              <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                <span>⚡ All Animations OFF</span>
+                <span id="animOffStatusPill" class="px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-bold">MOTION ON</span>
+              </div>
+              <div class="text-[10px] text-slate-400">Instant zero-lag mode (disables all UI motion)</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" id="toggleAllAnimationsOff" class="sr-only peer" />
+              <div class="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:bg-rose-500 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+            </label>
+          </div>
+
+          <!-- Category Tabs -->
+          <div class="grid grid-cols-5 gap-1 px-2.5 py-2 bg-black/30 border-b border-white/10 text-[10px] font-semibold shrink-0">
+            <button data-stab="tabMotion" class="stab-btn py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold">Motion</button>
+            <button data-stab="tab3DGlass" class="stab-btn py-1.5 rounded-lg bg-white/5 text-slate-300 hover:bg-white/10">3D & Glass</button>
+            <button data-stab="tabThemes" class="stab-btn py-1.5 rounded-lg bg-white/5 text-slate-300 hover:bg-white/10">Themes</button>
+            <button data-stab="tabLayout" class="stab-btn py-1.5 rounded-lg bg-white/5 text-slate-300 hover:bg-white/10">Layout</button>
+            <button data-stab="tabAppsTools" class="stab-btn py-1.5 rounded-lg bg-white/5 text-slate-300 hover:bg-white/10">Apps/Sys</button>
+          </div>
+
+          <!-- Scrollable Tab Panels -->
+          <div class="flex-1 overflow-y-auto settings-scroll p-3.5 space-y-4 text-xs">
+
+            <!-- TAB 1: MOTION & SLIDING GLASS ANIMATIONS (25+ Options) -->
+            <div id="tabMotion" class="stab-panel space-y-3.5">
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Sliding Glass Focus Lens Style</div>
+                <div id="glassStyleSelector" class="grid grid-cols-2 gap-1.5"></div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
+                <div class="flex justify-between">
+                  <span class="font-semibold text-white">Animation Speed Multiplier</span>
+                  <span id="lblAnimSpeed" class="text-sky-400 font-bold">1.0x</span>
+                </div>
+                <input type="range" id="rngAnimSpeed" min="0.4" max="2.2" step="0.1" value="1" class="w-full accent-sky-400" />
+
+                <div class="flex items-center justify-between pt-1">
+                  <span class="text-slate-300">Show Sliding Glass Lens</span>
+                  <input type="checkbox" id="chkShowGlassLens" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-300">Glass Moves Into Top Header Pills</span>
+                  <input type="checkbox" id="chkGlassOnPills" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span class="text-slate-300">Subtle UI Click Sound Effects</span>
+                  <input type="checkbox" id="chkUiSounds" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">20+ Card Focus & Motion Effects</div>
+                <div id="focusAnimGrid" class="grid grid-cols-2 gap-1.5"></div>
+              </div>
+            </div>
+
+            <!-- TAB 2: 3D UI ENGINE & GLASSMORPHISM LAB (25+ Options) -->
+            <div id="tab3DGlass" class="stab-panel hidden space-y-3.5">
+              <div class="p-3 rounded-xl bg-gradient-to-br from-sky-500/15 to-purple-500/15 border border-sky-400/30 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <div class="font-bold text-white">🧊 Spatial 3D UI Mode</div>
+                    <div class="text-[10px] text-slate-300">Layered depth, Z-axis elevation & tilt</div>
+                  </div>
+                  <input type="checkbox" id="chk3dMode" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+
+                <div>
+                  <div class="text-[11px] text-slate-300 mb-1.5 font-semibold">3D Perspective Stage Preset</div>
+                  <div id="perspective3dGrid" class="grid grid-cols-2 gap-1.5"></div>
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span class="text-slate-300">3D Z-Axis Pop Depth</span>
+                    <span id="lblDepth3d" class="text-sky-300 font-bold">26px</span>
+                  </div>
+                  <input type="range" id="rngDepth3d" min="0" max="60" value="26" class="w-full accent-sky-400" />
+                </div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Glassmorphism & Surface Optics</div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Glass Backdrop Blur</span>
+                    <span id="lblGlassBlur" class="text-sky-400 font-bold">14px</span>
+                  </div>
+                  <input type="range" id="rngGlassBlur" min="0" max="32" value="14" class="w-full accent-sky-400" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Glass Frost Opacity</span>
+                    <span id="lblGlassOpacity" class="text-sky-400 font-bold">16%</span>
+                  </div>
+                  <input type="range" id="rngGlassOpacity" min="0" max="45" value="16" class="w-full accent-sky-400" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Glass Edge Rim Brightness</span>
+                    <span id="lblGlassBorder" class="text-sky-400 font-bold">68%</span>
+                  </div>
+                  <input type="range" id="rngGlassBorder" min="10" max="100" value="68" class="w-full accent-sky-400" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Specular Light Glare</span>
+                    <span id="lblGlassSpecular" class="text-sky-400 font-bold">45%</span>
+                  </div>
+                  <input type="range" id="rngGlassSpecular" min="0" max="100" value="45" class="w-full accent-sky-400" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Card Corner Radius</span>
+                    <span id="lblCardRadius" class="text-sky-400 font-bold">16px</span>
+                  </div>
+                  <input type="range" id="rngCardRadius" min="4" max="30" value="16" class="w-full accent-sky-400" />
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>Ambient Wall Backlight Glow</span>
+                    <span id="lblAuraIntensity" class="text-sky-400 font-bold">55%</span>
+                  </div>
+                  <input type="range" id="rngAuraIntensity" min="0" max="100" value="55" class="w-full accent-sky-400" />
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: THEMES & WALLPAPERS (20+ Options) -->
+            <div id="tabThemes" class="stab-panel hidden space-y-3.5">
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">12 Studio & OLED Themes</div>
+                <div id="themeSelectorGrid" class="grid grid-cols-2 gap-1.5"></div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2.5">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Wallpaper Texture & Accent</div>
+                <div class="grid grid-cols-4 gap-1.5">
+                  <button onclick="setPattern('none')" class="pat-btn py-1.5 rounded bg-white/10 text-[10px]">None</button>
+                  <button onclick="setPattern('pattern-dots')" class="pat-btn py-1.5 rounded bg-white/10 text-[10px]">Dots</button>
+                  <button onclick="setPattern('pattern-grid')" class="pat-btn py-1.5 rounded bg-white/10 text-[10px]">Grid</button>
+                  <button onclick="setPattern('pattern-aurora')" class="pat-btn py-1.5 rounded bg-white/10 text-[10px]">Aurora</button>
+                </div>
+
+                <div class="flex items-center justify-between pt-1">
+                  <span>Custom Accent Color</span>
+                  <input type="color" id="inpAccentColor" value="#38bdf8" class="w-8 h-6 rounded bg-transparent cursor-pointer" />
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <span>Dynamic App-Synced Aura</span>
+                  <input type="checkbox" id="chkDynamicAura" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <span>Eye-Care Blue Light Filter</span>
+                  <input type="checkbox" id="chkBlueLight" class="accent-amber-400 w-4 h-4" />
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: HOME SCREEN LAYOUT & WIDGETS (25+ Options) -->
+            <div id="tabLayout" class="stab-panel hidden space-y-3.5">
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Hero Dock & Grid Geometry</div>
+
+                <div>
+                  <div class="text-[11px] text-slate-300 mb-1">Hero Dock Container Style</div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="setDockStyle('default')" class="py-1.5 rounded bg-white/10 hover:bg-white/20 text-[10px]">Frosted Pill (Ref)</button>
+                    <button onclick="setDockStyle('dock-elevated')" class="py-1.5 rounded bg-white/10 hover:bg-white/20 text-[10px]">Elevated Glass</button>
+                    <button onclick="setDockStyle('dock-neon')" class="py-1.5 rounded bg-white/10 hover:bg-white/20 text-[10px]">Accent Border</button>
+                    <button onclick="setDockStyle('dock-transparent')" class="py-1.5 rounded bg-white/10 hover:bg-white/20 text-[10px]">Floating Clean</button>
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between pt-1">
+                  <span>Hero Dock Cards Count</span>
+                  <select id="selHeroCount" class="bg-slate-800 text-white rounded px-2 py-1 text-xs border border-white/15">
+                    <option value="3">3 Large Cards</option>
+                    <option value="4" selected>4 Cards (Ref)</option>
+                    <option value="5">5 Compact Cards</option>
+                  </select>
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <span>App Grid Columns</span>
+                  <select id="selGridCols" class="bg-slate-800 text-white rounded px-2 py-1 text-xs border border-white/15">
+                    <option value="3">3 Columns</option>
+                    <option value="4" selected>4 Columns (Ref)</option>
+                    <option value="5">5 Columns</option>
+                    <option value="6">6 Columns</option>
+                  </select>
+                </div>
+
+                <div class="flex items-center justify-between">
+                  <span>App Labels Mode</span>
+                  <select id="selLabelMode" class="bg-slate-800 text-white rounded px-2 py-1 text-xs border border-white/15">
+                    <option value="always" selected>Show Always</option>
+                    <option value="focused">Focused Only</option>
+                    <option value="hidden">Hidden (Ultra-Clean)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div class="flex justify-between text-[11px]">
+                    <span>App Logo Scale</span>
+                    <span id="lblIconScale" class="text-sky-400 font-bold">100%</span>
+                  </div>
+                  <input type="range" id="rngIconScale" min="75" max="130" value="100" class="w-full accent-sky-400" />
+                </div>
+              </div>
+
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Clock, Header & Widgets</div>
+                <div class="flex items-center justify-between">
+                  <span>Show Greeting & Clock</span>
+                  <input type="checkbox" id="chkShowClock" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>24-Hour Clock Format</span>
+                  <input type="checkbox" id="chk24Hour" class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Live Seconds</span>
+                  <input type="checkbox" id="chkShowSeconds" class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Date & Divider</span>
+                  <input type="checkbox" id="chkShowDate" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Focused App Title Banner</span>
+                  <input type="checkbox" id="chkShowFocusedBanner" class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Weather Pill</span>
+                  <input type="checkbox" id="chkShowWeather" class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Live RAM/FPS Pill</span>
+                  <input type="checkbox" id="chkShowTelemetry" class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Show Bottom Auto-Update Bar</span>
+                  <input type="checkbox" id="chkShowFooter" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+                <div class="flex items-center justify-between">
+                  <span>Kali Zen Mode (Hide Secondary Grid)</span>
+                  <input type="checkbox" id="chkKaliZen" class="accent-sky-400 w-4 h-4" />
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 5: APPS MANAGER, AUTO-UPDATE & UTILITIES (20+ Options) -->
+            <div id="tabAppsTools" class="stab-panel hidden space-y-3.5">
+              <!-- Add Custom App -->
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">+ Add Custom App to Home</div>
+                <div class="flex gap-1.5">
+                  <input id="inpNewAppName" type="text" placeholder="App Name (e.g. Stremio)"
+                    class="flex-1 bg-black/50 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                  <input id="inpNewAppColor" type="color" value="#6366f1" class="w-9 h-8 rounded bg-transparent cursor-pointer" />
+                  <button onclick="addCustomApp()" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs">
+                    Add
+                  </button>
+                </div>
+              </div>
+
+              <!-- TV System Utilities -->
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Smart TV System Utilities</div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button onclick="cleanSystemRam()" class="py-2 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-semibold text-[11px]">
+                    🧹 Clean RAM Boost
+                  </button>
+                  <button onclick="triggerAutoUpdate()" class="py-2 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 font-semibold text-[11px]">
+                    🔄 Check Auto-Update
+                  </button>
+                  <button onclick="openScreensaver()" class="py-2 px-2 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 font-semibold text-[11px]">
+                    🌙 OLED Screensaver
+                  </button>
+                  <button onclick="toggleKidsMode()" id="btnKidsMode" class="py-2 px-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-semibold text-[11px]">
+                    🧸 Kids Mode: OFF
+                  </button>
+                </div>
+                <div class="flex items-center justify-between pt-1">
+                  <span>Auto-Update Background Engine</span>
+                  <input type="checkbox" id="chkAutoUpdate" checked class="accent-sky-400 w-4 h-4" />
+                </div>
+              </div>
+
+              <!-- Reorder / Hide Apps List -->
+              <div class="p-3 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-sky-300 text-[11px] uppercase tracking-wider">Manage & Reorder Apps</span>
+                  <span class="text-[10px] text-slate-400">Top 4 = Hero Dock</span>
+                </div>
+                <div id="appManagerList" class="space-y-1.5 max-h-48 overflow-y-auto settings-scroll pr-1"></div>
+              </div>
+
+              <!-- Backup & Factory Reset -->
+              <div class="flex gap-2">
+                <button onclick="copyConfigJson()" class="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-[11px]">
+                  📋 Copy Layout JSON
+                </button>
+                <button onclick="resetAllDefaults()" class="flex-1 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-semibold text-[11px]">
+                  ↺ Factory Reset
+                </button>
+              </div>
+            </div>
+
+          </div>
+        </aside>
+
+        <!-- TV TOAST NOTIFICATION PILL -->
+        <div id="tvToast"
+          class="hidden absolute bottom-11 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-slate-900/95 border border-white/20 text-white text-xs font-medium shadow-2xl backdrop-blur-xl flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+          <span id="tvToastMsg">CleanOS Ready</span>
+        </div>
+
+        <!-- TV VOLUME OSD HUD -->
+        <div id="tvVolumeHud"
+          class="hidden absolute left-5 top-1/2 -translate-y-1/2 z-50 bg-slate-900/90 border border-white/15 backdrop-blur-xl rounded-2xl p-3 flex flex-col items-center gap-2 shadow-2xl">
+          <span id="volIcon" class="text-sm">🔊</span>
+          <div class="w-1.5 h-24 bg-white/15 rounded-full overflow-hidden flex flex-col justify-end">
+            <div id="volBarFill" class="w-full bg-sky-400 rounded-full transition-all duration-150" style="height: 65%"></div>
+          </div>
+          <span id="volLevelText" class="text-[10px] font-bold text-white">65</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sleek Minimalist TV Stand & Power LED -->
+    <div class="flex flex-col items-center mt-1">
+      <div class="w-24 h-1.5 bg-gradient-to-r from-slate-800 via-slate-600 to-slate-800 rounded-b-lg flex items-center justify-center">
+        <span id="tvPowerLed" class="w-1.5 h-1.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- =======================================================================
+       BOTTOM SECTION: ERGONOMIC SMART TV REMOTE CONTROL
+       ======================================================================= -->
+  <section aria-label="Smart TV Remote Control" class="w-full max-w-xs sm:max-w-sm flex flex-col items-center">
+    <div id="smartRemoteBody" class="w-full px-5 py-4 flex flex-col items-center gap-3.5">
+
+      <!-- Remote Top Bar: Power, IR Emitter LED, Mute -->
+      <div class="w-full flex items-center justify-between px-1">
+        <button id="btnRemotePower" onclick="toggleTvPower()" title="Power On/Off"
+          class="remote-btn w-10 h-10 rounded-full flex items-center justify-center text-rose-400 hover:text-rose-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v9m6.364-6.364a9 9 0 11-12.728 0" />
+          </svg>
+        </button>
+
+        <div class="flex flex-col items-center">
+          <span id="remoteIrLed" class="w-2 h-2 rounded-full bg-slate-600 transition-colors duration-100"></span>
+          <span class="text-[9px] tracking-[0.22em] text-slate-400 uppercase font-semibold mt-1">CleanOS Remote</span>
+        </div>
+
+        <button id="btnRemoteMute" onclick="toggleMute()" title="Mute"
+          class="remote-btn w-10 h-10 rounded-full flex items-center justify-center text-slate-300 hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Tactile D-Pad Ring + Center OK -->
+      <div id="dpadRing" class="relative w-36 h-36 sm:w-40 sm:h-40 rounded-full flex items-center justify-center">
+        <!-- UP -->
+        <button id="btnDpadUp" onclick="navigateDpad('up')" aria-label="Navigate Up"
+          class="absolute top-1.5 left-1/2 -translate-x-1/2 w-12 h-9 flex items-center justify-center text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+          </svg>
+        </button>
+        <!-- DOWN -->
+        <button id="btnDpadDown" onclick="navigateDpad('down')" aria-label="Navigate Down"
+          class="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-12 h-9 flex items-center justify-center text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        </button>
+        <!-- LEFT -->
+        <button id="btnDpadLeft" onclick="navigateDpad('left')" aria-label="Navigate Left"
+          class="absolute left-1.5 top-1/2 -translate-y-1/2 w-9 h-12 flex items-center justify-center text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <!-- RIGHT -->
+        <button id="btnDpadRight" onclick="navigateDpad('right')" aria-label="Navigate Right"
+          class="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-12 flex items-center justify-center text-slate-300 hover:text-white active:scale-90">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+
+        <!-- OK CENTER BUTTON -->
+        <button id="dpadOkBtn" onclick="pressOk()"
+          class="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-xs font-extrabold tracking-wider text-white">
+          OK
+        </button>
+      </div>
+
+      <!-- Primary Navigation Row: Back, Home, Voice -->
+      <div class="w-full grid grid-cols-3 gap-2.5">
+        <button id="btnRemoteBack" onclick="pressBack()" title="Back"
+          class="remote-btn py-2.5 rounded-2xl flex items-center justify-center text-slate-200 hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+          </svg>
+        </button>
+
+        <button id="btnRemoteHome" onclick="pressHome()" title="Home Screen"
+          class="remote-btn py-2.5 rounded-2xl flex items-center justify-center text-sky-400 hover:text-sky-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+          </svg>
+        </button>
+
+        <button id="btnRemoteVoice" onclick="openVoiceAssistant()" title="Voice Assistant"
+          class="remote-btn py-2.5 rounded-2xl flex items-center justify-center text-purple-400 hover:text-purple-300">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Volume Rocker + Quick Mode Triggers (3D Mode, Clean RAM, Settings) -->
+      <div class="w-full grid grid-cols-3 gap-2.5 items-center">
+        <!-- Volume +/- Rocker -->
+        <div class="remote-btn rounded-2xl flex flex-col overflow-hidden">
+          <button onclick="changeVolume(5)" class="py-1.5 text-xs font-bold text-slate-200 hover:bg-white/10">VOL +</button>
+          <div class="h-[1px] bg-white/10"></div>
+          <button onclick="changeVolume(-5)" class="py-1.5 text-xs font-bold text-slate-200 hover:bg-white/10">VOL −</button>
+        </div>
+
+        <!-- Center Quick Toggle: 3D UI & Clean RAM -->
+        <div class="flex flex-col gap-1.5">
+          <button onclick="quickToggle3D()" class="remote-btn py-1.5 rounded-xl text-[10px] font-bold text-sky-300 tracking-wide">
+            🧊 3D UI
+          </button>
+          <button onclick="cleanSystemRam()" class="remote-btn py-1.5 rounded-xl text-[10px] font-bold text-emerald-300 tracking-wide">
+            🧹 CLEAN
+          </button>
+        </div>
+
+        <!-- Settings & Inputs Rocker -->
+        <div class="remote-btn rounded-2xl flex flex-col overflow-hidden">
+          <button onclick="openSettingsDrawer()" class="py-1.5 text-[10px] font-bold text-amber-300 hover:bg-white/10">⚙ SETUP</button>
+          <div class="h-[1px] bg-white/10"></div>
+          <button onclick="openInputsOverlay()" class="py-1.5 text-[10px] font-bold text-slate-200 hover:bg-white/10">🔌 INPUT</button>
+        </div>
+      </div>
+
+      <!-- Dedicated Quick-Launch App Shortcut Keys -->
+      <div class="w-full grid grid-cols-4 gap-1.5 pt-0.5">
+        <button onclick="quickLaunchById('youtube')" class="remote-btn py-1.5 rounded-xl text-[10px] font-extrabold text-red-500">YouTube</button>
+        <button onclick="quickLaunchById('netflix')" class="remote-btn py-1.5 rounded-xl text-[10px] font-extrabold text-rose-500">NETFLIX</button>
+        <button onclick="quickLaunchById('prime')" class="remote-btn py-1.5 rounded-xl text-[10px] font-extrabold text-sky-400">prime</button>
+        <button onclick="quickLaunchById('hotstar')" class="remote-btn py-1.5 rounded-xl text-[10px] font-extrabold text-fuchsia-400">Hotstar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =======================================================================
+       JAVASCRIPT ENGINE: SLIDING GLASS PHYSICS, 3D UI & 100+ SETTINGS
+       ======================================================================= -->
+  <script>
+    // =========================================================================
+    // 1. DEFAULT APP CATALOG (Matches Reference Photo 47087 + Rich Extras)
+    // =========================================================================
+    const DEFAULT_APPS = [
+      {
+        id: 'youtube',
+        name: 'YouTube',
+        category: '4K Streaming',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%)',
+        textColor: '#0f172a',
+        aura: 'rgba(239, 68, 68, 0.52)',
+        svg: `<div class="flex items-center gap-1.5"><span class="inline-flex items-center justify-center w-6 h-4 sm:w-7 sm:h-5 rounded bg-[#ff0000] text-white text-[10px] font-bold">▶</span><span class="font-extrabold tracking-tight text-xs sm:text-base text-slate-900">YouTube</span></div>`
+      },
+      {
+        id: 'netflix',
+        name: 'Netflix',
+        category: 'Cinema & Series',
+        kidsSafe: false,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)',
+        textColor: '#e50914',
+        aura: 'rgba(229, 9, 20, 0.55)',
+        svg: `<span class="font-black tracking-wider text-xs sm:text-base text-[#e50914]">NETFLIX</span>`
+      },
+      {
+        id: 'prime',
+        name: 'Prime Video',
+        category: 'Movies & Originals',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #22d3ee 0%, #0284c7 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(14, 165, 233, 0.55)',
+        svg: `<div class="flex flex-col items-center leading-none"><span class="font-bold text-xs sm:text-sm text-white">prime video</span><span class="w-8 h-1 mt-0.5 rounded-full bg-white/80"></span></div>`
+      },
+      {
+        id: 'hotstar',
+        name: 'JioHotstar',
+        category: 'Live Sports & Shows',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #1d4ed8 0%, #9333ea 52%, #ec4899 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(192, 38, 211, 0.55)',
+        svg: `<div class="flex items-center gap-1"><span class="text-sm sm:text-base">✦</span><span class="font-bold text-xs sm:text-sm text-white">JioHotstar</span></div>`
+      },
+      {
+        id: 'hungama',
+        name: 'Hungama Play',
+        category: 'Music & Movies',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)',
+        textColor: '#38bdf8',
+        aura: 'rgba(56, 189, 248, 0.45)',
+        svg: `<span class="font-extrabold text-[11px] sm:text-xs text-sky-400">▶ hungama<span class="text-white font-light">Play</span></span>`
+      },
+      {
+        id: 'jiocinema',
+        name: 'JioCinema',
+        category: 'Entertainment',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #d946ef 0%, #ec4899 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(236, 72, 153, 0.55)',
+        svg: `<span class="font-bold text-[11px] sm:text-xs text-white">🎬 JioCinema</span>`
+      },
+      {
+        id: 'jiogames',
+        name: 'JioGames+',
+        category: 'Cloud Gaming',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #065f46 0%, #10b981 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(16, 185, 129, 0.52)',
+        svg: `<div class="flex flex-col items-center"><span class="text-base sm:text-lg">🎮</span><span class="font-bold text-[10px] text-white">JioGames+</span></div>`
+      },
+      {
+        id: 'jiopages',
+        name: 'JioPages',
+        category: 'TV Web Browser',
+        kidsSafe: false,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(37, 99, 235, 0.52)',
+        svg: `<div class="flex flex-col items-center"><span class="text-base sm:text-lg">🌐</span><span class="font-bold text-[10px] text-white">JioPages</span></div>`
+      },
+      {
+        id: 'spotify',
+        name: 'Spotify',
+        category: 'Hi-Fi Audio',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #15803d 0%, #22c55e 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(34, 197, 94, 0.52)',
+        svg: `<span class="font-extrabold text-xs sm:text-sm text-white">🎧 Spotify</span>`
+      },
+      {
+        id: 'kodi',
+        name: 'Kodi Media',
+        category: 'Home Theater',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #0369a1 0%, #0ea5e9 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(14, 165, 233, 0.5)',
+        svg: `<span class="font-extrabold text-xs sm:text-sm text-white">❖ KODI</span>`
+      },
+      {
+        id: 'plex',
+        name: 'Plex Server',
+        category: 'Personal Media',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #18181b 0%, #27272a 100%)',
+        textColor: '#f59e0b',
+        aura: 'rgba(245, 158, 11, 0.5)',
+        svg: `<span class="font-black text-xs sm:text-sm text-amber-400">plex ▶</span>`
+      },
+      {
+        id: 'livetv',
+        name: 'Live TV',
+        category: 'Digital Tuner',
+        kidsSafe: true,
+        hidden: false,
+        bg: 'linear-gradient(135deg, #312e81 0%, #4f46e5 100%)',
+        textColor: '#ffffff',
+        aura: 'rgba(99, 102, 241, 0.5)',
+        svg: `<span class="font-bold text-xs sm:text-sm text-white">📡 Live TV</span>`
+      }
+    ];
+
+    // =========================================================================
+    // 2. PRESETS REGISTRY (THEMES, GLASS STYLES, 3D PERSPECTIVES, ANIMATIONS)
+    // =========================================================================
+    const THEMES = [
+      { id: 'theme-walnut-studio', name: 'Walnut Studio (Ref)', swatch: '#3d281a' },
+      { id: 'theme-oled-kali', name: 'Kali Pure OLED Black', swatch: '#020203' },
+      { id: 'theme-midnight-obsidian', name: 'Midnight Obsidian', swatch: '#141926' },
+      { id: 'theme-deep-sapphire', name: 'Deep Sapphire', swatch: '#0c2d4d' },
+      { id: 'theme-emerald-matrix', name: 'Emerald Matrix', swatch: '#083326' },
+      { id: 'theme-crimson-cinema', name: 'Crimson Cinema', swatch: '#3b0d14' },
+      { id: 'theme-cyberpunk-violet', name: 'Cyberpunk Violet', swatch: '#240928' },
+      { id: 'theme-arctic-frost', name: 'Arctic Slate Frost', swatch: '#1e293b' },
+      { id: 'theme-gold-luxury', name: 'Gold Luxury', swatch: '#2e2410' },
+      { id: 'theme-sunset-amber', name: 'Sunset Amber', swatch: '#33160c' },
+      { id: 'theme-aurora-borealis', name: 'Aurora Borealis', swatch: '#0d3b3e' },
+      { id: 'theme-carbon-graphite', name: 'Carbon Graphite', swatch: '#181c22' }
+    ];
+
+    const GLASS_STYLES = [
+      { id: 'default', name: 'Liquid Crystal (Ref)' },
+      { id: 'glass-prismatic', name: 'Prismatic Edge' },
+      { id: 'glass-neon', name: 'Neon Accent Rim' },
+      { id: 'glass-vapor', name: 'Frosted Vapor' },
+      { id: 'glass-holographic', name: 'Holographic Foil' },
+      { id: 'glass-minimal', name: 'Crisp Outline' }
+    ];
+
+    const PERSPECTIVES_3D = [
+      { id: 'perspective-flat', name: 'Spatial Float (Default)' },
+      { id: 'perspective-curved', name: 'IMAX Curved Wall' },
+      { id: 'perspective-coverflow', name: '3D Coverflow Stage' },
+      { id: 'perspective-isometric', name: 'Isometric Tilt' }
+    ];
+
+    const FOCUS_ANIMATIONS = [
+      { id: 'anim-elastic', name: 'Elastic Spring' },
+      { id: 'anim-magnetic', name: 'Magnetic Levitate' },
+      { id: 'anim-levitate', name: 'Breathing Float' },
+      { id: 'anim-pulse', name: 'Heartbeat Pulse' },
+      { id: 'anim-tilt-left', name: 'Dynamic Tilt Left' },
+      { id: 'anim-tilt-right', name: 'Dynamic Tilt Right' },
+      { id: 'anim-zoom-deep', name: 'IMAX Deep Zoom' },
+      { id: 'anim-subtle', name: 'Minimalist Crisp' },
+      { id: 'anim-dim-others', name: 'Theater Spotlight' },
+      { id: 'anim-blur-others', name: 'Depth-of-Field Blur' },
+      { id: 'anim-pop-shadow', name: '3D Elevation Shadow' },
+      { id: 'anim-wobble', name: 'Playful Micro-Wobble' }
+    ];
+
+    const TV_INPUTS = [
+      { id: 'Launcher Home', desc: 'CleanOS Ultra 3D Interface', active: true },
+      { id: 'HDMI 1', desc: 'PlayStation 5 Pro • 4K 120Hz VRR', active: false },
+      { id: 'HDMI 2 (eARC)', desc: 'Dolby Atmos Soundbar System', active: false },
+      { id: 'HDMI 3', desc: 'Apple TV 4K / Media Box', active: false },
+      { id: 'Live Digital TV', desc: 'DVB-T2 / Cable Tuner', active: false }
+    ];
+
+    // =========================================================================
+    // 3. STATE & LOCALSTORAGE PERSISTENCE
+    // =========================================================================
+    const STORAGE_KEY = 'cleanos_tv_ultra_3d_v1';
+
+    const DEFAULT_STATE = {
+      allAnimationsOff: false,
+      glassStyle: 'default',
+      animSpeed: 1,
+      showGlassLens: true,
+      glassOnPills: true,
+      uiSounds: true,
+      focusAnim: 'anim-elastic',
+      mode3d: true,
+      perspective3d: 'perspective-flat',
+      depth3d: 26,
+      glassBlur: 14,
+      glassOpacity: 16,
+      glassBorder: 68,
+      glassSpecular: 45,
+      cardRadius: 16,
+      auraIntensity: 55,
+      theme: 'theme-walnut-studio',
+      pattern: 'pattern-dots',
+      accentColor: '#38bdf8',
+      dynamicAura: true,
+      blueLight: false,
+      dockStyle: 'default',
+      heroCount: 4,
+      gridCols: 4,
+      labelMode: 'always',
+      iconScale: 100,
+      showClock: true,
+      use24Hour: false,
+      showSeconds: false,
+      showDate: true,
+      showFocusedBanner: false,
+      showWeather: false,
+      showTelemetry: false,
+      showFooter: true,
+      kaliZen: false,
+      autoUpdate: true,
+      kidsMode: false,
+      osVersion: 'v4.8.2 Ultra',
+      activeInput: 'Inputs',
+      apps: JSON.parse(JSON.stringify(DEFAULT_APPS))
+    };
+
+    let state = loadState();
+    let tvPoweredOn = true;
+    let volumeLevel = 65;
+    let isMuted = false;
+
+    // Navigation cursor state: zone = 'pills' | 'apps', index = integer
+    let navZone = 'apps';
+    let focusedAppIndex = 5; // Starts on JioCinema/JioGames area like reference image!
+    let focusedPillIndex = 0;
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          return { ...DEFAULT_STATE, ...JSON.parse(saved) };
+        }
+      } catch (e) {
+        console.warn('Could not read localStorage:', e);
+      }
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('Could not save localStorage:', e);
+      }
+    }
+
+    // =========================================================================
+    // 4. WEB AUDIO API SUBTLE UI CLICK SYNTHESIZER (NO EXTERNAL AUDIO URLS)
+    // =========================================================================
+    let audioCtx = null;
+    function playUiClick(freq = 520, duration = 0.032) {
+      if (!state.uiSounds || !tvPoweredOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.65, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(0.055, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function flashRemoteLed() {
+      const led = document.getElementById('remoteIrLed');
+      led.classList.remove('bg-slate-600');
+      led.classList.add('bg-rose-500', 'shadow-[0_0_8px_#f43f5e]');
+      setTimeout(() => {
+        led.classList.remove('bg-rose-500', 'shadow-[0_0_8px_#f43f5e]');
+        led.classList.add('bg-slate-600');
+      }, 130);
+    }
+
+    // =========================================================================
+    // 5. LIVE CLOCK, GREETING & SYSTEM TELEMETRY
+    // =========================================================================
+    function updateClockAndDate() {
+      const now = new Date();
+      const hours = now.getHours();
+      let greeting = 'GOOD EVENING';
+      if (hours < 12) greeting = 'GOOD MORNING';
+      else if (hours < 17) greeting = 'GOOD AFTERNOON';
+      document.getElementById('tvGreetingText').textContent = greeting;
+
+      const opts = {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: !state.use24Hour
+      };
+      if (state.showSeconds) opts.second = '2-digit';
+
+      const timeStr = now.toLocaleTimeString([], opts);
+      if (!state.use24Hour) {
+        const parts = timeStr.split(' ');
+        document.getElementById('tvClockTime').textContent = parts[0];
+        document.getElementById('tvClockAmPm').textContent = parts[1] || '';
+      } else {
+        document.getElementById('tvClockTime').textContent = timeStr;
+        document.getElementById('tvClockAmPm').textContent = '';
+      }
+
+      const days = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+      const months = ['JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER'];
+      const dateFormatted = `${days[now.getDay()]} ${now.getDate()} ${months[now.getMonth()]}`;
+      document.getElementById('tvDateText').textContent = dateFormatted;
+
+      // Update screensaver clock too
+      document.getElementById('saverClock').textContent = document.getElementById('tvClockTime').textContent;
+      document.getElementById('saverDate').textContent = dateFormatted;
+    }
+
+    setInterval(updateClockAndDate, 1000);
+    setInterval(() => {
+      const ram = Math.floor(54 + Math.random() * 14);
+      document.getElementById('telemetryPillText').textContent = `RAM ${ram}% • 60FPS`;
+    }, 3500);
+
+    // =========================================================================
+    // 6. RENDER APPS & LIQUID SLIDING GLASS POSITIONING ENGINE
+    // =========================================================================
+    function getVisibleApps() {
+      return state.apps.filter(app => {
+        if (app.hidden) return false;
+        if (state.kidsMode && !app.kidsSafe) return false;
+        return true;
+      });
+    }
+
+    function renderHomeApps() {
+      const visibleApps = getVisibleApps();
+      if (focusedAppIndex >= visibleApps.length) {
+        focusedAppIndex = Math.max(0, visibleApps.length - 1);
+      }
+
+      const heroApps = visibleApps.slice(0, state.heroCount);
+      const gridApps = visibleApps.slice(state.heroCount);
+
+      const heroGrid = document.getElementById('heroAppsGrid');
+      heroGrid.style.gridTemplateColumns = `repeat(${state.heroCount}, minmax(0, 1fr))`;
+      heroGrid.innerHTML = '';
+
+      heroApps.forEach((app, idx) => {
+        const card = createAppCardElement(app, idx, true);
+        heroGrid.appendChild(card);
+      });
+
+      const secSection = document.getElementById('secondaryGridSection');
+      const secGrid = document.getElementById('secondaryAppsGrid');
+      if (state.kaliZen || gridApps.length === 0) {
+        secSection.classList.add('hidden');
+      } else {
+        secSection.classList.remove('hidden');
+        secGrid.style.gridTemplateColumns = `repeat(${state.gridCols}, minmax(0, 1fr))`;
+        secGrid.innerHTML = '';
+        gridApps.forEach((app, gIdx) => {
+          const globalIndex = state.heroCount + gIdx;
+          const wrapper = document.createElement('div');
+          wrapper.className = 'flex flex-col items-center';
+
+          const card = createAppCardElement(app, globalIndex, false);
+          wrapper.appendChild(card);
+
+          const label = document.createElement('div');
+          label.className = 'app-tile-label mt-1.5 text-[10px] sm:text-xs font-medium text-slate-300 truncate max-w-full text-center transition-opacity';
+          label.textContent = app.name;
+          if (state.labelMode === 'hidden') label.classList.add('hidden');
+          if (state.labelMode === 'focused' && globalIndex !== focusedAppIndex) {
+            label.classList.add('opacity-0');
+          }
+          wrapper.appendChild(label);
+
+          secGrid.appendChild(wrapper);
+        });
+      }
+
+      updateFocusVisuals(false);
+    }
+
+    function createAppCardElement(app, globalIndex, isHero) {
+      const card = document.createElement('div');
+      card.dataset.appIndex = globalIndex;
+      card.dataset.appId = app.id;
+      card.className = `tv-app-card w-full ${isHero ? 'h-14 sm:h-20 md:h-24' : 'h-12 sm:h-16 md:h-20'} flex items-center justify-center px-2 select-none`;
+      card.style.background = app.bg;
+      card.style.color = app.textColor || '#ffffff';
+
+      const inner = document.createElement('div');
+      inner.className = 'card-inner-logo pointer-events-none flex items-center justify-center text-center';
+      inner.innerHTML = app.svg || `<span class="font-bold text-xs sm:text-sm">${app.name}</span>`;
+      card.appendChild(inner);
+
+      // Click / Tap selects and opens app
+      card.addEventListener('click', () => {
+        navZone = 'apps';
+        focusedAppIndex = globalIndex;
+        updateFocusVisuals(true);
+        setTimeout(() => launchApp(app), 160);
+      });
+
+      // Hover glides the glass lens smoothly on desktop
+      card.addEventListener('mouseenter', () => {
+        if (window.matchMedia('(hover: hover)').matches && !isAnyOverlayOpen()) {
+          navZone = 'apps';
+          focusedAppIndex = globalIndex;
+          updateFocusVisuals(true);
+        }
+      });
+
+      return card;
+    }
+
+    /**
+     * Core Function: Moves the floating #slidingGlassFocus overlay smoothly
+     * over the currently focused app tile (or header pill) with spring stretch!
+     */
+    function updateFocusVisuals(animateStretch = true) {
+      const glassEl = document.getElementById('slidingGlassFocus');
+      const scrollArea = document.getElementById('launcherScrollArea');
+      const allCards = document.querySelectorAll('.tv-app-card');
+      const allPills = Array.from(document.querySelectorAll('#headerPillsCluster .tv-header-pill:not(.hidden)'));
+
+      allCards.forEach(c => c.classList.remove('is-focused'));
+      allPills.forEach(p => p.classList.remove('is-focused'));
+
+      // Update Secondary Grid Labels if in 'focused' label mode
+      document.querySelectorAll('.app-tile-label').forEach((lbl, idx) => {
+        const globalIdx = state.heroCount + idx;
+        if (state.labelMode === 'focused') {
+          lbl.classList.toggle('opacity-0', !(navZone === 'apps' && globalIdx === focusedAppIndex));
+        }
+      });
+
+      if (!state.showGlassLens) {
+        glassEl.style.opacity = '0';
+      } else {
+        glassEl.style.opacity = '1';
+      }
+
+      if (navZone === 'pills' && allPills.length > 0) {
+        if (focusedPillIndex >= allPills.length) focusedPillIndex = allPills.length - 1;
+        const targetPill = allPills[focusedPillIndex];
+        targetPill.classList.add('is-focused');
+
+        if (state.glassOnPills && state.showGlassLens) {
+          positionGlassOverElement(targetPill, true);
+        } else {
+          glassEl.style.opacity = '0';
+        }
+        return;
+      }
+
+      // Focus is in Apps Grid
+      const visibleApps = getVisibleApps();
+      const targetCard = document.querySelector(`.tv-app-card[data-app-index="${focusedAppIndex}"]`);
+      const currentApp = visibleApps[focusedAppIndex];
+
+      if (targetCard && currentApp) {
+        targetCard.classList.add('is-focused');
+
+        // Scroll smoothly into view inside #launcherScrollArea if needed
+        const areaRect = scrollArea.getBoundingClientRect();
+        const cardRect = targetCard.getBoundingClientRect();
+        if (cardRect.bottom > areaRect.bottom - 14) {
+          scrollArea.scrollTop += (cardRect.bottom - areaRect.bottom + 24);
+        } else if (cardRect.top < areaRect.top + 8) {
+          scrollArea.scrollTop -= (areaRect.top - cardRect.top + 18);
+        }
+
+        // Update Ambient Wall Glow & Focused App Title Banner
+        if (state.dynamicAura && currentApp.aura) {
+          document.documentElement.style.setProperty('--ambient-color', currentApp.aura);
+        } else {
+          document.documentElement.style.setProperty('--ambient-color', state.accentColor + '77');
+        }
+
+        document.getElementById('focusedAppTitleText').textContent = currentApp.name;
+        document.getElementById('focusedAppCategoryBadge').textContent = currentApp.category || 'App';
+
+        // Glide the Liquid Glass Lens onto targetCard!
+        requestAnimationFrame(() => positionGlassOverElement(targetCard, false, animateStretch));
+      }
+    }
+
+    function positionGlassOverElement(el, isPill = false, animateStretch = true) {
+      const glassEl = document.getElementById('slidingGlassFocus');
+      const scrollArea = document.getElementById('launcherScrollArea');
+      const areaRect = scrollArea.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+
+      // Calculate position relative to #launcherScrollArea content box
+      const pad = isPill ? 3 : 5;
+      const targetLeft = (elRect.left - areaRect.left) + scrollArea.scrollLeft - pad;
+      const targetTop = (elRect.top - areaRect.top) + scrollArea.scrollTop - pad;
+      const targetW = elRect.width + pad * 2;
+      const targetH = elRect.height + pad * 2;
+
+      glassEl.style.width = `${targetW}px`;
+      glassEl.style.height = `${targetH}px`;
+      glassEl.style.borderRadius = isPill ? '9999px' : `${state.cardRadius + 4}px`;
+
+      // Subtle velocity stretch when gliding horizontally (like photo 47087!)
+      if (animateStretch && !state.allAnimationsOff) {
+        glassEl.style.transform = `translate3d(${targetLeft}px, ${targetTop}px, 0) scaleX(1.06) scaleY(0.97)`;
+        clearTimeout(glassEl._stretchTimer);
+        glassEl._stretchTimer = setTimeout(() => {
+          glassEl.style.transform = `translate3d(${targetLeft}px, ${targetTop}px, 0) scaleX(1) scaleY(1)`;
+        }, 120);
+      } else {
+        glassEl.style.transform = `translate3d(${targetLeft}px, ${targetTop}px, 0)`;
+      }
+    }
+
+    // Recalculate glass position on window resize
+    window.addEventListener('resize', () => updateFocusVisuals(false));
+
+    // =========================================================================
+    // 7. D-PAD & KEYBOARD NAVIGATION ENGINE
+    // =========================================================================
+    function navigateDpad(direction) {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      if (isAnyOverlayOpen()) {
+        playUiClick(360, 0.025);
+        return;
+      }
+
+      playUiClick(540, 0.03);
+      const visibleApps = getVisibleApps();
+      const totalApps = visibleApps.length;
+      const heroCount = state.heroCount;
+      const cols = state.gridCols;
+      const visiblePills = Array.from(document.querySelectorAll('#headerPillsCluster .tv-header-pill:not(.hidden)'));
+
+      if (navZone === 'pills') {
+        if (direction === 'left') {
+          focusedPillIndex = Math.max(0, focusedPillIndex - 1);
+        } else if (direction === 'right') {
+          focusedPillIndex = Math.min(visiblePills.length - 1, focusedPillIndex + 1);
+        } else if (direction === 'down') {
+          navZone = 'apps';
+          focusedAppIndex = Math.min(heroCount - 1, focusedPillIndex);
+        }
+        updateFocusVisuals(true);
+        return;
+      }
+
+      // Navigation inside Apps (Hero Row + Secondary Grid)
+      if (focusedAppIndex < heroCount) {
+        // Currently in Hero Dock Row
+        if (direction === 'left') {
+          focusedAppIndex = (focusedAppIndex - 1 + heroCount) % heroCount;
+        } else if (direction === 'right') {
+          focusedAppIndex = (focusedAppIndex + 1) % heroCount;
+        } else if (direction === 'up') {
+          navZone = 'pills';
+          focusedPillIndex = Math.min(visiblePills.length - 1, focusedAppIndex);
+        } else if (direction === 'down' && !state.kaliZen && totalApps > heroCount) {
+          const mappedCol = Math.min(cols - 1, focusedAppIndex);
+          focusedAppIndex = Math.min(totalApps - 1, heroCount + mappedCol);
+        }
+      } else {
+        // Currently in Secondary Grid
+        const gridOffset = focusedAppIndex - heroCount;
+        const currentRow = Math.floor(gridOffset / cols);
+        const currentCol = gridOffset % cols;
+
+        if (direction === 'left') {
+          if (currentCol > 0) focusedAppIndex--;
+        } else if (direction === 'right') {
+          if (currentCol < cols - 1 && focusedAppIndex + 1 < totalApps) focusedAppIndex++;
+        } else if (direction === 'up') {
+          if (currentRow === 0) {
+            focusedAppIndex = Math.min(heroCount - 1, currentCol);
+          } else {
+            focusedAppIndex -= cols;
+          }
+        } else if (direction === 'down') {
+          if (focusedAppIndex + cols < totalApps) {
+            focusedAppIndex += cols;
+          }
+        }
+      }
+
+      updateFocusVisuals(true);
+    }
+
+    function pressOk() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      playUiClick(680, 0.045);
+
+      if (isAnyOverlayOpen()) {
+        if (!document.getElementById('settingsDrawer').classList.contains('hidden')) return;
+        closeAllOverlays();
+        return;
+      }
+
+      if (navZone === 'pills') {
+        const visiblePills = Array.from(document.querySelectorAll('#headerPillsCluster .tv-header-pill:not(.hidden)'));
+        const pill = visiblePills[focusedPillIndex];
+        if (pill) pill.click();
+        return;
+      }
+
+      const visibleApps = getVisibleApps();
+      const app = visibleApps[focusedAppIndex];
+      if (app) launchApp(app);
+    }
+
+    function pressBack() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      playUiClick(410, 0.035);
+      if (isAnyOverlayOpen()) {
+        closeAllOverlays();
+      } else {
+        navZone = 'apps';
+        focusedAppIndex = 0;
+        updateFocusVisuals(true);
+        showToast('Home Dock Focused');
+      }
+    }
+
+    function pressHome() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      playUiClick(600, 0.04);
+      closeAllOverlays();
+      navZone = 'apps';
+      focusedAppIndex = 0;
+      document.getElementById('launcherScrollArea').scrollTop = 0;
+      updateFocusVisuals(true);
+    }
+
+    // Keyboard Arrow Keys + Enter + Backspace/Escape Sync
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+        if (e.key === 'Escape') closeAllOverlays();
+        return;
+      }
+      switch (e.key) {
+        case 'ArrowUp':
+          e.preventDefault();
+          simulateRemotePress('btnDpadUp');
+          navigateDpad('up');
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          simulateRemotePress('btnDpadDown');
+          navigateDpad('down');
+          break;
+        case 'ArrowLeft':
+          e.preventDefault();
+          simulateRemotePress('btnDpadLeft');
+          navigateDpad('left');
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          simulateRemotePress('btnDpadRight');
+          navigateDpad('right');
+          break;
+        case 'Enter':
+          e.preventDefault();
+          simulateRemotePress('dpadOkBtn');
+          pressOk();
+          break;
+        case 'Backspace':
+        case 'Escape':
+          e.preventDefault();
+          simulateRemotePress('btnRemoteBack');
+          pressBack();
+          break;
+      }
+    });
+
+    function simulateRemotePress(btnId) {
+      const el = document.getElementById(btnId);
+      if (!el) return;
+      el.classList.add('key-pressed');
+      setTimeout(() => el.classList.remove('key-pressed'), 130);
+    }
+
+    // =========================================================================
+    // 8. TV POWER, VOLUME, OVERLAYS & APP LAUNCHING
+    // =========================================================================
+    function toggleTvPower() {
+      flashRemoteLed();
+      tvPoweredOn = !tvPoweredOn;
+      const screen = document.getElementById('tvScreen');
+      const led = document.getElementById('tvPowerLed');
+
+      if (tvPoweredOn) {
+        screen.classList.remove('tv-powered-off');
+        led.className = 'w-1.5 h-1.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]';
+        playUiClick(650, 0.06);
+        setTimeout(() => updateFocusVisuals(false), 380);
+      } else {
+        closeAllOverlays();
+        screen.classList.add('tv-powered-off');
+        led.className = 'w-1.5 h-1.5 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]';
+      }
+    }
+
+    let volTimeout = null;
+    function changeVolume(delta) {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      isMuted = false;
+      volumeLevel = Math.max(0, Math.min(100, volumeLevel + delta));
+      playUiClick(480 + volumeLevel * 2, 0.025);
+      showVolumeHud();
+    }
+
+    function toggleMute() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      isMuted = !isMuted;
+      playUiClick(350, 0.03);
+      showVolumeHud();
+    }
+
+    function showVolumeHud() {
+      const hud = document.getElementById('tvVolumeHud');
+      const fill = document.getElementById('volBarFill');
+      const text = document.getElementById('volLevelText');
+      const icon = document.getElementById('volIcon');
+
+      hud.classList.remove('hidden');
+      if (isMuted || volumeLevel === 0) {
+        icon.textContent = '🔇';
+        fill.style.height = '0%';
+        text.textContent = 'MUTE';
+      } else {
+        icon.textContent = volumeLevel > 50 ? '🔊' : '🔉';
+        fill.style.height = `${volumeLevel}%`;
+        text.textContent = volumeLevel;
+      }
+
+      clearTimeout(volTimeout);
+      volTimeout = setTimeout(() => hud.classList.add('hidden'), 1700);
+    }
+
+    function isAnyOverlayOpen() {
+      return ['inputsOverlay', 'wifiOverlay', 'appLaunchOverlay', 'voiceOverlay', 'screensaverOverlay', 'settingsDrawer']
+        .some(id => !document.getElementById(id).classList.contains('hidden'));
+    }
+
+    function closeAllOverlays() {
+      ['inputsOverlay', 'wifiOverlay', 'appLaunchOverlay', 'voiceOverlay', 'screensaverOverlay', 'settingsDrawer']
+        .forEach(id => document.getElementById(id).classList.add('hidden'));
+      setTimeout(() => updateFocusVisuals(false), 50);
+    }
+
+    function openInputsOverlay() {
+      if (!tvPoweredOn) return;
+      closeAllOverlays();
+      const list = document.getElementById('inputsList');
+      list.innerHTML = '';
+      TV_INPUTS.forEach(inp => {
+        const isCurrent = state.activeInput === inp.id || (state.activeInput === 'Inputs' && inp.id === 'Launcher Home');
+        const btn = document.createElement('button');
+        btn.className = `w-full p-2.5 rounded-xl flex items-center justify-between text-left transition ${
+          isCurrent ? 'bg-sky-500/25 border border-sky-400/50 text-white' : 'bg-white/5 hover:bg-white/10 text-slate-300'
+        }`;
+        btn.innerHTML = `
+          <div>
+            <div class="text-xs font-bold">${inp.id}</div>
+            <div class="text-[10px] text-slate-400">${inp.desc}</div>
+          </div>
+          <span class="text-xs font-bold ${isCurrent ? 'text-sky-400' : 'text-transparent'}">●</span>
+        `;
+        btn.onclick = () => {
+          state.activeInput = inp.id === 'Launcher Home' ? 'Inputs' : inp.id;
+          document.getElementById('activeInputLabel').textContent = state.activeInput;
+          saveState();
+          closeAllOverlays();
+          showToast(`Switched Source to ${inp.id}`);
+        };
+        list.appendChild(btn);
+      });
+      document.getElementById('inputsOverlay').classList.remove('hidden');
+    }
+
+    function openWifiOverlay() {
+      if (!tvPoweredOn) return;
+      closeAllOverlays();
+      document.getElementById('wifiOverlay').classList.remove('hidden');
+    }
+
+    function runSpeedTest() {
+      const btn = document.getElementById('btnSpeedTest');
+      btn.textContent = 'Testing Throughput...';
+      setTimeout(() => {
+        const mbps = Math.floor(440 + Math.random() * 140);
+        btn.textContent = `✓ Speed Verified: ${mbps} Mbps`;
+        showToast(`Wi-Fi 6E Speed: ${mbps} Mbps`);
+      }, 900);
+    }
+
+    function openSettingsDrawer() {
+      if (!tvPoweredOn) return;
+      closeAllOverlays();
+      renderAppManagerList();
+      document.getElementById('settingsDrawer').classList.remove('hidden');
+    }
+
+    function openVoiceAssistant() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      closeAllOverlays();
+      document.getElementById('voicePromptText').textContent = '"Listening... Try a quick voice command below:"';
+      document.getElementById('voiceOverlay').classList.remove('hidden');
+    }
+
+    function executeVoiceCmd(cmd) {
+      document.getElementById('voicePromptText').textContent = `"${cmd}"`;
+      playUiClick(740, 0.05);
+      setTimeout(() => {
+        closeAllOverlays();
+        if (cmd === 'Open YouTube') quickLaunchById('youtube');
+        else if (cmd === 'Enable 3D UI') {
+          state.mode3d = true;
+          saveState();
+          applyAllSettings();
+          showToast('🧊 Spatial 3D UI Enabled');
+        } else if (cmd === 'Turn Off Animations') {
+          state.allAnimationsOff = true;
+          saveState();
+          applyAllSettings();
+          showToast('⚡ All Animations Turned OFF');
+        } else if (cmd === 'Clean RAM') {
+          cleanSystemRam();
+        } else if (cmd === 'Kali Pure Black') {
+          state.theme = 'theme-oled-kali';
+          saveState();
+          applyAllSettings();
+          showToast('🖤 Kali Pure OLED Black Applied');
+        }
+      }, 450);
+    }
+
+    function openScreensaver() {
+      closeAllOverlays();
+      document.getElementById('screensaverOverlay').classList.remove('hidden');
+    }
+
+    function launchApp(app) {
+      closeAllOverlays();
+      const overlay = document.getElementById('appLaunchOverlay');
+      const iconBox = document.getElementById('launchAppIconBox');
+      const bar = document.getElementById('launchProgressBar');
+
+      iconBox.style.background = app.bg;
+      iconBox.innerHTML = app.svg || `<span class="font-bold text-lg">${app.name}</span>`;
+      document.getElementById('launchAppTitle').textContent = app.name;
+      document.getElementById('launchAppSubtitle').textContent = `${app.category || 'Smart App'} • 4K Ultra HD • CleanOS Sandbox`;
+
+      bar.style.width = '20%';
+      overlay.classList.remove('hidden');
+      setTimeout(() => { bar.style.width = '100%'; }, 80);
+    }
+
+    function quickLaunchById(appId) {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      const app = state.apps.find(a => a.id === appId);
+      if (app) {
+        const visibleIdx = getVisibleApps().findIndex(a => a.id === appId);
+        if (visibleIdx !== -1) {
+          navZone = 'apps';
+          focusedAppIndex = visibleIdx;
+          updateFocusVisuals(true);
+        }
+        launchApp(app);
+      }
+    }
+
+    // Header Pill Click Listeners
+    document.getElementById('pillInputs').addEventListener('click', openInputsOverlay);
+    document.getElementById('pillWifi').addEventListener('click', openWifiOverlay);
+    document.getElementById('pillSettings').addEventListener('click', openSettingsDrawer);
+    document.getElementById('pillWeather').addEventListener('click', () => showToast('⛅ Gujarat, IN • 26°C Clear Sky'));
+    document.getElementById('pillTelemetry').addEventListener('click', cleanSystemRam);
+
+    // =========================================================================
+    // 9. AUTO-UPDATE ENGINE & SYSTEM UTILITIES
+    // =========================================================================
+    function triggerAutoUpdate() {
+      const dot = document.getElementById('autoUpdateDot');
+      const text = document.getElementById('autoUpdateStatusText');
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0';
+      text.innerHTML = 'Checking CleanOS OTA Server & App Repositories...';
+
+      setTimeout(() => {
+        text.innerHTML = 'Downloading CleanOS <strong class="text-sky-300">v4.9.0 Ultra 3D</strong> Patch (100%)...';
+      }, 1000);
+
+      setTimeout(() => {
+        state.osVersion = 'v4.9.0 Ultra';
+        saveState();
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+        text.innerHTML = `CleanOS <strong class="text-white">${state.osVersion}</strong> • Auto-Update Active • Up to Date`;
+        showToast('✅ CleanOS & All Apps Updated to v4.9.0!');
+      }, 2200);
+    }
+
+    document.getElementById('btnQuickUpdateNow').addEventListener('click', triggerAutoUpdate);
+
+    function cleanSystemRam() {
+      playUiClick(700, 0.05);
+      const freed = Math.floor(620 + Math.random() * 480);
+      document.getElementById('telemetryPillText').textContent = 'RAM 34% • 60FPS';
+      showToast(`🧹 Freed ${freed} MB RAM • Home Screen Ultra-Smooth`);
+    }
+
+    function toggleKidsMode() {
+      state.kidsMode = !state.kidsMode;
+      saveState();
+      applyAllSettings();
+      showToast(state.kidsMode ? '🧸 Kids Mode Enabled (Family Apps Only)' : '🔓 Kids Mode Disabled');
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('tvToast');
+      document.getElementById('tvToastMsg').textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.add('hidden'), 2400);
+    }
+
+    // =========================================================================
+    // 10. SETTINGS DRAWER UI BUILDERS & LIVE BINDINGS
+    // =========================================================================
+    function buildSettingsSelectors() {
+      // 1. Sliding Glass Styles
+      const glassGrid = document.getElementById('glassStyleSelector');
+      glassGrid.innerHTML = '';
+      GLASS_STYLES.forEach(g => {
+        const btn = document.createElement('button');
+        btn.className = `py-1.5 px-2 rounded-lg text-[11px] font-medium border text-left transition ${
+          state.glassStyle === g.id ? 'bg-sky-500/25 border-sky-400 text-white font-bold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+        }`;
+        btn.textContent = g.name;
+        btn.onclick = () => {
+          state.glassStyle = g.id;
+          saveState();
+          applyAllSettings();
+          showToast(`Glass Style: ${g.name}`);
+        };
+        glassGrid.appendChild(btn);
+      });
+
+      // 2. Focus Animations
+      const animGrid = document.getElementById('focusAnimGrid');
+      animGrid.innerHTML = '';
+      FOCUS_ANIMATIONS.forEach(a => {
+        const btn = document.createElement('button');
+        btn.className = `py-1.5 px-2 rounded-lg text-[11px] font-medium border text-left transition ${
+          state.focusAnim === a.id ? 'bg-sky-500/25 border-sky-400 text-white font-bold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+        }`;
+        btn.textContent = a.name;
+        btn.onclick = () => {
+          state.focusAnim = a.id;
+          state.allAnimationsOff = false;
+          saveState();
+          applyAllSettings();
+          showToast(`Focus Animation: ${a.name}`);
+        };
+        animGrid.appendChild(btn);
+      });
+
+      // 3. 3D Perspectives
+      const perspGrid = document.getElementById('perspective3dGrid');
+      perspGrid.innerHTML = '';
+      PERSPECTIVES_3D.forEach(p => {
+        const btn = document.createElement('button');
+        btn.className = `py-1.5 px-2 rounded-lg text-[11px] font-medium border text-left transition ${
+          state.perspective3d === p.id ? 'bg-purple-500/30 border-purple-400 text-white font-bold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+        }`;
+        btn.textContent = p.name;
+        btn.onclick = () => {
+          state.mode3d = true;
+          state.perspective3d = p.id;
+          saveState();
+          applyAllSettings();
+          showToast(`3D Stage: ${p.name}`);
+        };
+        perspGrid.appendChild(btn);
+      });
+
+      // 4. Themes Grid
+      const themeGrid = document.getElementById('themeSelectorGrid');
+      themeGrid.innerHTML = '';
+      THEMES.forEach(t => {
+        const btn = document.createElement('button');
+        btn.className = `p-2 rounded-xl flex items-center gap-2 border text-left transition ${
+          state.theme === t.id ? 'bg-sky-500/25 border-sky-400 text-white font-bold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+        }`;
+        btn.innerHTML = `<span class="w-4 h-4 rounded-full border border-white/30 shrink-0" style="background:${t.swatch}"></span><span class="text-[11px] truncate">${t.name}</span>`;
+        btn.onclick = () => {
+          state.theme = t.id;
+          saveState();
+          applyAllSettings();
+          showToast(`Theme: ${t.name}`);
+        };
+        themeGrid.appendChild(btn);
+      });
+    }
+
+    function renderAppManagerList() {
+      const container = document.getElementById('appManagerList');
+      container.innerHTML = '';
+      state.apps.forEach((app, idx) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between p-2 rounded-lg bg-black/40 border border-white/10';
+        row.innerHTML = `
+          <div class="flex items-center gap-2 truncate">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${app.textColor || '#38bdf8'}"></span>
+            <span class="text-[11px] font-semibold ${app.hidden ? 'line-through text-slate-500' : 'text-white'} truncate">${app.name}</span>
+            ${idx < state.heroCount && !app.hidden ? '<span class="text-[9px] px-1 rounded bg-sky-500/20 text-sky-300">HERO</span>' : ''}
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button onclick="moveApp(${idx}, -1)" class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px]" title="Move Up">↑</button>
+            <button onclick="moveApp(${idx}, 1)" class="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px]" title="Move Down">↓</button>
+            <button onclick="toggleAppVisibility(${idx})" class="px-1.5 py-0.5 rounded ${app.hidden ? 'bg-emerald-500/25 text-emerald-300' : 'bg-rose-500/25 text-rose-300'} text-[10px]">
+              ${app.hidden ? 'Show' : 'Hide'}
+            </button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function moveApp(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= state.apps.length) return;
+      const temp = state.apps[index];
+      state.apps[index] = state.apps[target];
+      state.apps[target] = temp;
+      saveState();
+      renderHomeApps();
+      renderAppManagerList();
+    }
+
+    function toggleAppVisibility(index) {
+      state.apps[index].hidden = !state.apps[index].hidden;
+      saveState();
+      renderHomeApps();
+      renderAppManagerList();
+    }
+
+    function addCustomApp() {
+      const nameInput = document.getElementById('inpNewAppName');
+      const colorInput = document.getElementById('inpNewAppColor');
+      const name = nameInput.value.trim();
+      if (!name) {
+        showToast('Enter an app name first');
+        return;
+      }
+      const color = colorInput.value;
+      state.apps.splice(state.heroCount, 0, {
+        id: 'custom_' + Date.now(),
+        name: name,
+        category: 'Custom App',
+        kidsSafe: true,
+        hidden: false,
+        bg: `linear-gradient(135deg, ${color} 0%, #0f172a 100%)`,
+        textColor: '#ffffff',
+        aura: color + '88',
+        svg: `<span class="font-bold text-xs sm:text-sm text-white">★ ${name}</span>`
+      });
+      nameInput.value = '';
+      saveState();
+      renderHomeApps();
+      renderAppManagerList();
+      showToast(`Added "${name}" to Home Screen`);
+    }
+
+    function setPattern(pat) {
+      state.pattern = pat;
+      saveState();
+      applyAllSettings();
+    }
+
+    function setDockStyle(style) {
+      state.dockStyle = style;
+      saveState();
+      applyAllSettings();
+    }
+
+    function quickToggle3D() {
+      flashRemoteLed();
+      if (!tvPoweredOn) return;
+      state.mode3d = !state.mode3d;
+      saveState();
+      applyAllSettings();
+      showToast(state.mode3d ? '🧊 Spatial 3D UI: ON' : '📐 Flat 2D Glass UI: ON');
+    }
+
+    function copyConfigJson() {
+      const temp = document.createElement('textarea');
+      temp.value = JSON.stringify(state, null, 2);
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      showToast('📋 Launcher Settings JSON Copied!');
+    }
+
+    function resetAllDefaults() {
+      localStorage.removeItem(STORAGE_KEY);
+      state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      saveState();
+      applyAllSettings();
+      renderAppManagerList();
+      showToast('↺ Restored CleanOS Factory Defaults');
+    }
+
+    // =========================================================================
+    // 11. APPLY ALL 100+ SETTINGS TO DOM & CSS VARIABLES
+    // =========================================================================
+    function applyAllSettings() {
+      const root = document.documentElement;
+      const body = document.body;
+      const tvScreen = document.getElementById('tvScreen');
+      const glassEl = document.getElementById('slidingGlassFocus');
+
+      // Master All Animations OFF
+      body.classList.toggle('animations-off', state.allAnimationsOff);
+      const animPill = document.getElementById('animOffStatusPill');
+      if (state.allAnimationsOff) {
+        animPill.textContent = 'ALL OFF';
+        animPill.className = 'px-1.5 py-0.2 rounded text-[9px] bg-rose-500/25 text-rose-300 font-bold';
+      } else {
+        animPill.textContent = 'MOTION ON';
+        animPill.className = 'px-1.5 py-0.2 rounded text-[9px] bg-emerald-500/20 text-emerald-300 font-bold';
+      }
+
+      // 3D Mode & Perspective Classes
+      body.classList.toggle('mode-3d-enabled', state.mode3d);
+      document.getElementById('mode3dBadge').textContent = state.mode3d ? '3D UI ON' : '2D GLASS';
+      PERSPECTIVES_3D.forEach(p => body.classList.remove(p.id));
+      if (state.mode3d && state.perspective3d !== 'perspective-flat') {
+        body.classList.add(state.perspective3d);
+      }
+
+      // Focus Animation Classes
+      FOCUS_ANIMATIONS.forEach(a => body.classList.remove(a.id));
+      body.classList.add(state.focusAnim);
+
+      // Sliding Glass Lens Classes
+      GLASS_STYLES.forEach(g => {
+        if (g.id !== 'default') glassEl.classList.remove(g.id);
+      });
+      if (state.glassStyle !== 'default') glassEl.classList.add(state.glassStyle);
+
+      // Themes & Wallpaper Pattern
+      THEMES.forEach(t => tvScreen.classList.remove(t.id));
+      tvScreen.classList.add(state.theme);
+
+      const patEl = document.getElementById('wallpaperPattern');
+      patEl.className = state.pattern === 'none' ? 'hidden' : state.pattern;
+
+      // Hero Dock Style
+      const dockEl = document.getElementById('heroDockWrapper');
+      dockEl.className = '';
+      if (state.dockStyle !== 'default') dockEl.classList.add(state.dockStyle);
+
+      // CSS Custom Properties
+      root.style.setProperty('--anim-speed', state.animSpeed);
+      root.style.setProperty('--depth-3d', `${state.depth3d}px`);
+      root.style.setProperty('--glass-blur', `${state.glassBlur}px`);
+      root.style.setProperty('--glass-opacity', state.glassOpacity / 100);
+      root.style.setProperty('--glass-border-alpha', state.glassBorder / 100);
+      root.style.setProperty('--glass-specular', state.glassSpecular / 100);
+      root.style.setProperty('--card-radius', `${state.cardRadius}px`);
+      root.style.setProperty('--aura-intensity', state.auraIntensity / 100);
+      root.style.setProperty('--accent-color', state.accentColor);
+      root.style.setProperty('--icon-scale', state.iconScale / 100);
+
+      // Visibility Toggles
+      document.getElementById('blueLightOverlay').classList.toggle('active', state.blueLight);
+      document.getElementById('clockGreetingCluster').classList.toggle('hidden', !state.showClock);
+      document.getElementById('headerDivider').classList.toggle('hidden', !state.showDate);
+      document.getElementById('tvDateText').classList.toggle('hidden', !state.showDate);
+      document.getElementById('focusedAppTitleBanner').classList.toggle('hidden', !state.showFocusedBanner);
+
+      const weatherPill = document.getElementById('pillWeather');
+      weatherPill.classList.toggle('hidden', !state.showWeather);
+      weatherPill.classList.toggle('flex', state.showWeather);
+
+      const telemPill = document.getElementById('pillTelemetry');
+      telemPill.classList.toggle('hidden', !state.showTelemetry);
+      telemPill.classList.toggle('flex', state.showTelemetry);
+
+      document.getElementById('tvBottomAutoUpdateBar').classList.toggle('hidden', !state.showFooter);
+      document.getElementById('activeInputLabel').textContent = state.activeInput;
+      document.getElementById('osVersionText').textContent = state.osVersion;
+      document.getElementById('btnKidsMode').textContent = state.kidsMode ? '🧸 Kids Mode: ON' : '🧸 Kids Mode: OFF';
+
+      // Sync Form Controls
+      document.getElementById('toggleAllAnimationsOff').checked = state.allAnimationsOff;
+      document.getElementById('rngAnimSpeed').value = state.animSpeed;
+      document.getElementById('lblAnimSpeed').textContent = `${state.animSpeed.toFixed(1)}x`;
+      document.getElementById('chkShowGlassLens').checked = state.showGlassLens;
+      document.getElementById('chkGlassOnPills').checked = state.glassOnPills;
+      document.getElementById('chkUiSounds').checked = state.uiSounds;
+
+      document.getElementById('chk3dMode').checked = state.mode3d;
+      document.getElementById('rngDepth3d').value = state.depth3d;
+      document.getElementById('lblDepth3d').textContent = `${state.depth3d}px`;
+      document.getElementById('rngGlassBlur').value = state.glassBlur;
+      document.getElementById('lblGlassBlur').textContent = `${state.glassBlur}px`;
+      document.getElementById('rngGlassOpacity').value = state.glassOpacity;
+      document.getElementById('lblGlassOpacity').textContent = `${state.glassOpacity}%`;
+      document.getElementById('rngGlassBorder').value = state.glassBorder;
+      document.getElementById('lblGlassBorder').textContent = `${state.glassBorder}%`;
+      document.getElementById('rngGlassSpecular').value = state.glassSpecular;
+      document.getElementById('lblGlassSpecular').textContent = `${state.glassSpecular}%`;
+      document.getElementById('rngCardRadius').value = state.cardRadius;
+      document.getElementById('lblCardRadius').textContent = `${state.cardRadius}px`;
+      document.getElementById('rngAuraIntensity').value = state.auraIntensity;
+      document.getElementById('lblAuraIntensity').textContent = `${state.auraIntensity}%`;
+
+      document.getElementById('inpAccentColor').value = state.accentColor;
+      document.getElementById('chkDynamicAura').checked = state.dynamicAura;
+      document.getElementById('chkBlueLight').checked = state.blueLight;
+
+      document.getElementById('selHeroCount').value = state.heroCount;
+      document.getElementById('selGridCols').value = state.gridCols;
+      document.getElementById('selLabelMode').value = state.labelMode;
+      document.getElementById('rngIconScale').value = state.iconScale;
+      document.getElementById('lblIconScale').textContent = `${state.iconScale}%`;
+
+      document.getElementById('chkShowClock').checked = state.showClock;
+      document.getElementById('chk24Hour').checked = state.use24Hour;
+      document.getElementById('chkShowSeconds').checked = state.showSeconds;
+      document.getElementById('chkShowDate').checked = state.showDate;
+      document.getElementById('chkShowFocusedBanner').checked = state.showFocusedBanner;
+      document.getElementById('chkShowWeather').checked = state.showWeather;
+      document.getElementById('chkShowTelemetry').checked = state.showTelemetry;
+      document.getElementById('chkShowFooter').checked = state.showFooter;
+      document.getElementById('chkKaliZen').checked = state.kaliZen;
+      document.getElementById('chkAutoUpdate').checked = state.autoUpdate;
+
+      buildSettingsSelectors();
+      renderHomeApps();
+      updateClockAndDate();
+    }
+
+    // =========================================================================
+    // 12. WIRE ALL SETTINGS CONTROLS & TABS
+    // =========================================================================
+    function initControlListeners() {
+      // Settings Category Tabs
+      document.querySelectorAll('.stab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.stab-btn').forEach(b => {
+            b.className = 'stab-btn py-1.5 rounded-lg bg-white/5 text-slate-300 hover:bg-white/10';
+          });
+          btn.className = 'stab-btn py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold';
+          document.querySelectorAll('.stab-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(btn.dataset.stab).classList.remove('hidden');
+        });
+      });
+
+      const bindCheck = (id, key) => {
+        document.getElementById(id).addEventListener('change', (e) => {
+          state[key] = e.target.checked;
+          saveState();
+          applyAllSettings();
+        });
+      };
+
+      const bindRange = (id, key, parseFn = Number) => {
+        document.getElementById(id).addEventListener('input', (e) => {
+          state[key] = parseFn(e.target.value);
+          saveState();
+          applyAllSettings();
+        });
+      };
+
+      const bindSelect = (id, key, parseFn = v => v) => {
+        document.getElementById(id).addEventListener('change', (e) => {
+          state[key] = parseFn(e.target.value);
+          saveState();
+          applyAllSettings();
+        });
+      };
+
+      bindCheck('toggleAllAnimationsOff', 'allAnimationsOff');
+      bindRange('rngAnimSpeed', 'animSpeed', parseFloat);
+      bindCheck('chkShowGlassLens', 'showGlassLens');
+      bindCheck('chkGlassOnPills', 'glassOnPills');
+      bindCheck('chkUiSounds', 'uiSounds');
+
+      bindCheck('chk3dMode', 'mode3d');
+      bindRange('rngDepth3d', 'depth3d', Number);
+      bindRange('rngGlassBlur', 'glassBlur', Number);
+      bindRange('rngGlassOpacity', 'glassOpacity', Number);
+      bindRange('rngGlassBorder', 'glassBorder', Number);
+      bindRange('rngGlassSpecular', 'glassSpecular', Number);
+      bindRange('rngCardRadius', 'cardRadius', Number);
+      bindRange('rngAuraIntensity', 'auraIntensity', Number);
+
+      document.getElementById('inpAccentColor').addEventListener('input', (e) => {
+        state.accentColor = e.target.value;
+        saveState();
+        applyAllSettings();
+      });
+
+      bindCheck('chkDynamicAura', 'dynamicAura');
+      bindCheck('chkBlueLight', 'blueLight');
+
+      bindSelect('selHeroCount', 'heroCount', Number);
+      bindSelect('selGridCols', 'gridCols', Number);
+      bindSelect('selLabelMode', 'labelMode');
+      bindRange('rngIconScale', 'iconScale', Number);
+
+      bindCheck('chkShowClock', 'showClock');
+      bindCheck('chk24Hour', 'use24Hour');
+      bindCheck('chkShowSeconds', 'showSeconds');
+      bindCheck('chkShowDate', 'showDate');
+      bindCheck('chkShowFocusedBanner', 'showFocusedBanner');
+      bindCheck('chkShowWeather', 'showWeather');
+      bindCheck('chkShowTelemetry', 'showTelemetry');
+      bindCheck('chkShowFooter', 'showFooter');
+      bindCheck('chkKaliZen', 'kaliZen');
+      bindCheck('chkAutoUpdate', 'autoUpdate');
+    }
+
+    // Boot Launcher
+    window.addEventListener('DOMContentLoaded', () => {
+      initControlListeners();
+      applyAllSettings();
+    });
+  </script>
+</body>
+</html>
+```
