@@ -65,6 +65,9 @@ data class AllCleanUiState(
     val resolvedLauncherPackage: String = "",
     val launcherSourceLabel: String = "",
     val failedReason: String? = null,
+    val signatureConflictPackage: String? = null,
+    val signatureConflictDetail: String? = null,
+    val autoRollbackPerformed: Boolean = false,
     val repoUrl: String = CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL,
     val repoSourceLabel: String = "gathin23/cleanyourtv"
 )
@@ -83,7 +86,10 @@ data class CleanYourTvRunResult(
     val launcherActivated: Boolean,
     val coreAppsVerified: Boolean,
     val summary: String,
-    val failedReason: String? = null
+    val failedReason: String? = null,
+    val signatureConflictPackage: String? = null,
+    val signatureConflictDetail: String? = null,
+    val autoRollbackPerformed: Boolean = false
 )
 
 private data class ParsedGitHubRepoRules(
@@ -162,6 +168,7 @@ class CleanYourTvEngine(
         repoUrl: String = DEFAULT_GITHUB_REPO_URL,
         localApkUri: Uri? = null,
         disableStockLauncherAfterVerify: Boolean = true,
+        allowUninstallOnSignatureConflict: Boolean = false,
         reconnectIfNeeded: suspend () -> Boolean,
         onStepsReplace: (List<AllCleanStep>) -> Unit,
         onStepUpdate: (stepIdx: Int, status: AllCleanStepStatus, detail: String, autoFixNote: String?) -> Unit,
@@ -303,6 +310,8 @@ class CleanYourTvEngine(
             acquired = acquiredApk,
             config = repoHomeConfig,
             disableStockAfterVerify = disableStockLauncherAfterVerify,
+            allowUninstallOnSignatureConflict = allowUninstallOnSignatureConflict,
+            reconnectIfNeeded = reconnectIfNeeded,
             onProgress = { msg, p ->
                 val pct = 28 + (p * 34).toInt()
                 onProgressPercent(pct, msg)
@@ -320,7 +329,7 @@ class CleanYourTvEngine(
 
         if (!installResult.verifiedInstalled) {
             markStep(2, AllCleanStepStatus.FAILED, installResult.message)
-            markStep(3, AllCleanStepStatus.SKIPPED, "Aborted — APK install failed")
+            markStep(3, AllCleanStepStatus.SKIPPED, if (installResult.signatureConflict) "Awaiting signature conflict confirmation" else "Aborted — APK install failed")
             return@withContext CleanYourTvRunResult(
                 success = false,
                 snapshotId = snapshotId,
@@ -335,14 +344,38 @@ class CleanYourTvEngine(
                 launcherActivated = false,
                 coreAppsVerified = false,
                 summary = installResult.message,
-                failedReason = installResult.message
+                failedReason = installResult.message,
+                signatureConflictPackage = if (installResult.signatureConflict) activeLauncherPkg else null,
+                signatureConflictDetail = installResult.signatureConflictDetail
             )
         }
         markStep(2, AllCleanStepStatus.DONE, "Installed $activeLauncherPkg & removed temp APK")
 
         if (!installResult.verifiedForeground) {
-            val fgErr = "Installed $activeLauncherPkg, but foreground did not switch (active: ${installResult.foregroundActivityAfterLaunch.ifBlank { "unknown" }}). Post-install tasks halted safely."
-            markStep(3, AllCleanStepStatus.FAILED, fgErr)
+            // User-confirmed policy: automatically trigger pre-change Restore / Undo so stock TV Home stays intact!
+            autoFixCount++
+            onLog(
+                "Auto-Rollback",
+                "Launcher $activeLauncherPkg did not reach foreground after monkey & am start retries (active: ${installResult.foregroundActivityAfterLaunch.ifBlank { "unknown" }}). Running automatic pre-change Restore Point rollback...",
+                false,
+                true,
+                1
+            )
+            debloatEngine.restoreStockLauncher(installResult.detectedStockLauncher) { cmd, out, isErr ->
+                onLog("Rollback: $cmd", out, isErr, !isErr, if (isErr) 1 else 0)
+            }
+            if (snapshotId != null) {
+                onLog(
+                    "Auto-Rollback",
+                    "Stock TV Home restored (pre-change Restore Point #$snapshotId preserved; no bloat packages were modified yet).",
+                    false,
+                    true,
+                    0
+                )
+            }
+            adbClient.shellWithExitCode("input keyevent 3")
+            val fgErr = "Installed $activeLauncherPkg, but foreground did not switch (active: ${installResult.foregroundActivityAfterLaunch.ifBlank { "unknown" }}). Auto-restored stock TV Home safely."
+            markStep(3, AllCleanStepStatus.FAILED, fgErr, "Auto-restored pre-change Restore Point")
             onLog("Launcher Verification Failed", fgErr, true, false, installResult.exitCode)
             return@withContext CleanYourTvRunResult(
                 success = false,
@@ -358,7 +391,8 @@ class CleanYourTvEngine(
                 launcherActivated = false,
                 coreAppsVerified = false,
                 summary = fgErr,
-                failedReason = fgErr
+                failedReason = fgErr,
+                autoRollbackPerformed = true
             )
         }
 

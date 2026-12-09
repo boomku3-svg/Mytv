@@ -22,8 +22,19 @@ data class AdbShellResult(
     val output: String,
     val success: Boolean,
     val errorMessage: String? = null,
-    val exitCode: Int = if (success) 0 else -1
-)
+    val exitCode: Int = if (success) 0 else -1,
+    val stdout: String = output,
+    val stderr: String = ""
+) {
+    fun formatRawDiagnostics(): String = buildString {
+        append("exit=$exitCode")
+        if (stdout.isNotBlank()) append(" | stdout=${stdout.trim()}")
+        if (stderr.isNotBlank()) append(" | stderr=${stderr.trim()}")
+        if (stdout.isBlank() && stderr.isBlank()) {
+            append(" | raw=${output.ifBlank { errorMessage ?: "<empty>" }}")
+        }
+    }
+}
 
 sealed class AdbConnectResult {
     data class Connected(val banner: String, val host: String, val port: Int) : AdbConnectResult()
@@ -163,19 +174,23 @@ class AdbClient(private val crypto: AdbCrypto) {
         }
     }
 
-    suspend fun shell(command: String): AdbShellResult = withContext(Dispatchers.IO) {
+    suspend fun shell(command: String, timeoutMs: Int = 20_000): AdbShellResult = withContext(Dispatchers.IO) {
         ioMutex.withLock {
             if (!isConnected) {
-                return@withLock AdbShellResult(command, "", false, "Not connected to a TV")
+                return@withLock AdbShellResult(command, "", false, "Not connected to a TV", exitCode = -1)
             }
+            val sock = socket ?: return@withLock AdbShellResult(command, "", false, "ADB socket closed", exitCode = -1)
+            val prevTimeout = runCatching { sock.soTimeout }.getOrDefault(18_000)
             val localId = nextLocalId.getAndIncrement()
             var remoteId = 0
             val outBuffer = ByteArrayOutputStream()
             try {
+                runCatching { sock.soTimeout = timeoutMs }
                 val destination = "shell:$command\u0000".toByteArray(Charsets.UTF_8)
                 writeMessage(A_OPEN, localId, 0, destination)
 
                 var opened = false
+                var openRejected = false
                 while (true) {
                     val msg = readMessage()
                     when (msg.command) {
@@ -188,63 +203,128 @@ class AdbClient(private val crypto: AdbCrypto) {
                         A_WRTE -> {
                             if (msg.arg1 == localId) {
                                 if (remoteId == 0) remoteId = msg.arg0
+                                opened = true
                                 outBuffer.write(msg.data)
                                 writeMessage(A_OKAY, localId, remoteId, ByteArray(0))
+                            } else if (msg.arg1 > 0 && msg.arg0 > 0) {
+                                // Drain/close stale leftover stream packet from an earlier transfer
+                                runCatching { writeMessage(A_CLSE, msg.arg1, msg.arg0, ByteArray(0)) }
                             }
                         }
                         A_CLSE -> {
-                            if (msg.arg1 == localId || !opened) {
+                            // CRITICAL: Only close THIS shell stream when arg1 matches our localId!
+                            // Stale A_CLSE packets from previous SYNC transfers have a different arg1 and MUST be ignored.
+                            if (msg.arg1 == localId) {
                                 if (remoteId != 0) {
                                     runCatching { writeMessage(A_CLSE, localId, remoteId, ByteArray(0)) }
+                                }
+                                if (!opened && outBuffer.size() == 0) {
+                                    openRejected = true
                                 }
                                 break
                             }
                         }
                     }
                 }
-                AdbShellResult(
-                    command = command,
-                    output = outBuffer.toString("UTF-8").trim(),
-                    success = true
-                )
+                val text = outBuffer.toString("UTF-8").trim()
+                if (openRejected) {
+                    AdbShellResult(
+                        command = command,
+                        output = text,
+                        success = false,
+                        errorMessage = "ADB TV rejected shell stream open",
+                        exitCode = -1,
+                        stdout = text,
+                        stderr = ""
+                    )
+                } else {
+                    AdbShellResult(
+                        command = command,
+                        output = text,
+                        success = true,
+                        exitCode = 0,
+                        stdout = text,
+                        stderr = ""
+                    )
+                }
             } catch (e: Exception) {
                 closeInternal()
+                val text = outBuffer.toString("UTF-8").trim()
                 AdbShellResult(
                     command = command,
-                    output = outBuffer.toString("UTF-8").trim(),
+                    output = text,
                     success = false,
                     errorMessage = e.message ?: "ADB shell transport failed",
-                    exitCode = -1
+                    exitCode = -1,
+                    stdout = text,
+                    stderr = e.message ?: ""
                 )
+            } finally {
+                if (isConnected) {
+                    runCatching { sock.soTimeout = prevTimeout }
+                }
             }
         }
     }
 
     /**
-     * Executes an ADB shell command while capturing both combined stdout/stderr AND the exact
-     * remote shell exit code ($?). Never fakes success when remote commands fail.
+     * Executes an ADB shell command while capturing separate stdout, stderr, and the exact
+     * remote shell exit code ($?). Never fakes success or defaults missing exit markers to 0.
      */
-    suspend fun shellWithExitCode(command: String): AdbShellResult {
-        val marker = "__MYTV_EC:"
-        val wrapped = "($command) 2>&1; printf '\\n${marker}%d__' \$?"
-        val raw = shell(wrapped)
+    suspend fun shellWithExitCode(command: String, timeoutMs: Int = 20_000): AdbShellResult {
+        val stderrMarker = "__MYTV_STDERR_7F__"
+        val ecMarker = "__MYTV_EC_7F:"
+        val wrapped =
+            "_ef=\"/data/local/tmp/.mytv_e_\$\$\"; " +
+                "if : > \"\$_ef\" 2>/dev/null; then " +
+                "($command) 2>\"\$_ef\"; _ec=\$?; " +
+                "printf '\\n${stderrMarker}\\n'; cat \"\$_ef\" 2>/dev/null; rm -f \"\$_ef\" 2>/dev/null; " +
+                "else ($command) 2>&1; _ec=\$?; printf '\\n${stderrMarker}\\n'; fi; " +
+                "printf '\\n${ecMarker}%d__' \"\$_ec\""
+        val raw = shell(wrapped, timeoutMs = timeoutMs)
         if (!raw.success) {
             return raw.copy(command = command, exitCode = -1)
         }
-        val regex = Regex("${Regex.escape(marker)}(-?\\d+)__\\s*$")
-        val match = regex.find(raw.output)
-        val exitCode = match?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-        val cleanOutput = if (match != null) {
-            raw.output.removeRange(match.range).trim()
-        } else {
-            raw.output.trim()
+        val ecRegex = Regex("${Regex.escape(ecMarker)}(-?\\d+)__\\s*$")
+        val ecMatch = ecRegex.find(raw.output)
+        if (ecMatch == null) {
+            // Stream closed without printing our exit marker — NEVER default to exit code 0!
+            val partial = raw.output.trim()
+            return AdbShellResult(
+                command = command,
+                output = partial,
+                success = false,
+                errorMessage = "ADB shell stream ended without exit code${if (partial.isNotBlank()) " (raw: ${partial.take(180)})" else " (empty output)"}",
+                exitCode = -1,
+                stdout = partial,
+                stderr = ""
+            )
         }
+        val exitCode = ecMatch.groupValues[1].toIntOrNull() ?: -1
+        val bodyWithoutEc = raw.output.removeRange(ecMatch.range)
+        val markerIdx = bodyWithoutEc.lastIndexOf(stderrMarker)
+        val stdoutText: String
+        val stderrText: String
+        if (markerIdx >= 0) {
+            stdoutText = bodyWithoutEc.substring(0, markerIdx).trim()
+            stderrText = bodyWithoutEc.substring(markerIdx + stderrMarker.length).trim()
+        } else {
+            stdoutText = bodyWithoutEc.trim()
+            stderrText = ""
+        }
+        val combined = listOf(stdoutText, stderrText).filter { it.isNotBlank() }.joinToString("\n")
         return AdbShellResult(
             command = command,
-            output = cleanOutput,
+            output = combined,
             success = exitCode == 0,
-            errorMessage = if (exitCode == 0) null else "Exit code $exitCode${if (cleanOutput.isNotBlank()) ": ${cleanOutput.take(180)}" else ""}",
-            exitCode = exitCode
+            errorMessage = if (exitCode == 0) {
+                null
+            } else {
+                "Exit code $exitCode${if (combined.isNotBlank()) ": ${combined.take(220)}" else ""}"
+            },
+            exitCode = exitCode,
+            stdout = stdoutText,
+            stderr = stderrText
         )
     }
 
@@ -272,8 +352,11 @@ class AdbClient(private val crypto: AdbCrypto) {
             if (!isConnected) {
                 return@withLock Result.failure(IOException("Not connected to TV"))
             }
+            val sock = socket ?: return@withLock Result.failure(IOException("ADB socket closed"))
+            val prevTimeout = runCatching { sock.soTimeout }.getOrDefault(18_000)
             val localId = nextLocalId.getAndIncrement()
             try {
+                runCatching { sock.soTimeout = 60_000 }
                 writeMessage(A_OPEN, localId, 0, "sync:\u0000".toByteArray(Charsets.UTF_8))
 
                 var remoteId = 0
@@ -325,6 +408,7 @@ class AdbClient(private val crypto: AdbCrypto) {
 
                 // 4. Read SYNC OKAY / FAIL response
                 var syncResponse = ""
+                var alreadyClosedByRemote = false
                 while (true) {
                     val msg = readMessage()
                     if (msg.command == A_WRTE && msg.arg1 == localId) {
@@ -332,20 +416,13 @@ class AdbClient(private val crypto: AdbCrypto) {
                         syncResponse = String(msg.data, Charsets.UTF_8)
                         break
                     } else if (msg.command == A_CLSE && msg.arg1 == localId) {
+                        alreadyClosedByRemote = true
                         break
                     }
                 }
 
-                // Send QUIT and close stream cleanly
-                runCatching {
-                    val quitPacket = ByteBuffer.allocate(8)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .put("QUIT".toByteArray(Charsets.US_ASCII))
-                        .putInt(0)
-                        .array()
-                    writeMessage(A_WRTE, localId, remoteId, quitPacket)
-                    writeMessage(A_CLSE, localId, remoteId, ByteArray(0))
-                }
+                // 5. Send QUIT and drain remote A_CLSE cleanly so zero stale packets leak into the next shell command!
+                closeAndDrainSyncStream(sock, localId, remoteId, alreadyClosedByRemote)
 
                 if (syncResponse.startsWith("FAIL")) {
                     Result.failure(IOException("TV rejected file push: $syncResponse"))
@@ -356,6 +433,10 @@ class AdbClient(private val crypto: AdbCrypto) {
             } catch (e: Exception) {
                 closeInternal()
                 Result.failure(e)
+            } finally {
+                if (isConnected) {
+                    runCatching { sock.soTimeout = prevTimeout }
+                }
             }
         }
     }
@@ -388,6 +469,7 @@ class AdbClient(private val crypto: AdbCrypto) {
                 writeSyncChunk(localId, remoteId, recvPacket)
 
                 val rawSyncStream = ByteArrayOutputStream()
+                var alreadyClosedByRemote = false
                 while (true) {
                     val msg = readMessage()
                     if (msg.command == A_WRTE && msg.arg1 == localId) {
@@ -401,15 +483,14 @@ class AdbClient(private val crypto: AdbCrypto) {
                             break
                         }
                     } else if (msg.command == A_CLSE && msg.arg1 == localId) {
+                        alreadyClosedByRemote = true
                         break
                     }
                 }
 
-                runCatching {
-                    val quit = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-                        .put("QUIT".toByteArray(Charsets.US_ASCII)).putInt(0).array()
-                    writeMessage(A_WRTE, localId, remoteId, quit)
-                    writeMessage(A_CLSE, localId, remoteId, ByteArray(0))
+                val sock = socket
+                if (sock != null) {
+                    closeAndDrainSyncStream(sock, localId, remoteId, alreadyClosedByRemote)
                 }
 
                 val all = rawSyncStream.toByteArray()
@@ -439,6 +520,41 @@ class AdbClient(private val crypto: AdbCrypto) {
                 Result.failure(e)
             }
         }
+    }
+
+    /**
+     * Completes the ADB SYNC QUIT + CLSE handshake and drains the TV's closing A_OKAY / A_CLSE
+     * replies for [localId] so no leftover packets pollute the next shell command.
+     */
+    private fun closeAndDrainSyncStream(
+        sock: Socket,
+        localId: Int,
+        remoteId: Int,
+        alreadyClosedByRemote: Boolean
+    ) {
+        val prevTimeout = runCatching { sock.soTimeout }.getOrDefault(18_000)
+        runCatching {
+            val quitPacket = ByteBuffer.allocate(8)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .put("QUIT".toByteArray(Charsets.US_ASCII))
+                .putInt(0)
+                .array()
+            if (!alreadyClosedByRemote) {
+                writeMessage(A_WRTE, localId, remoteId, quitPacket)
+            }
+            writeMessage(A_CLSE, localId, remoteId, ByteArray(0))
+
+            if (!alreadyClosedByRemote) {
+                sock.soTimeout = 1_200
+                repeat(4) {
+                    val reply = readMessage()
+                    if (reply.command == A_CLSE && reply.arg1 == localId) {
+                        return@runCatching
+                    }
+                }
+            }
+        }
+        runCatching { sock.soTimeout = prevTimeout }
     }
 
     private fun writeSyncChunk(localId: Int, remoteId: Int, data: ByteArray) {

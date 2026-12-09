@@ -241,6 +241,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
         onConfirmLauncherVisible = viewModel::confirmAllCleanLauncherVisible,
         onStopAndUndo = viewModel::stopAndUndoAllClean,
         onRefreshPreview = viewModel::refreshLiveMirrorNow,
+        onConfirmSignatureReinstall = viewModel::confirmSignatureConflictReinstall,
+        onDismissSignatureConflict = viewModel::dismissSignatureConflict,
         onDismiss = viewModel::dismissAllCleanDialog
     )
 

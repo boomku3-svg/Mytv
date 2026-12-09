@@ -84,6 +84,8 @@ fun AllCleanProgressDialog(
     onConfirmLauncherVisible: () -> Unit,
     onStopAndUndo: () -> Unit,
     onRefreshPreview: () -> Unit,
+    onConfirmSignatureReinstall: () -> Unit = {},
+    onDismissSignatureConflict: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!state.isVisible) return
@@ -93,6 +95,19 @@ fun AllCleanProgressDialog(
     var copiedLogs by remember { mutableStateOf(false) }
     val stepListState = rememberLazyListState()
     val logListState = rememberLazyListState()
+
+    val hasErrorOrAutoFix = state.failedReason != null ||
+        state.autoFixCount > 0 ||
+        state.signatureConflictPackage != null ||
+        state.autoRollbackPerformed ||
+        state.logs.any { it.isError || it.isAutoFix }
+
+    // User-confirmed policy: auto-expand Live ADB & Auto-Fix Logs whenever an error or Auto-Fix occurs
+    LaunchedEffect(hasErrorOrAutoFix) {
+        if (hasErrorOrAutoFix) {
+            showLogsDrawer = true
+        }
+    }
 
     val previewBitmap = remember(liveMirrorBytes) {
         liveMirrorBytes?.let { bytes ->
@@ -179,6 +194,8 @@ fun AllCleanProgressDialog(
                             val statusWord = when {
                                 state.isRunning -> "Working"
                                 state.awaitingLauncherConfirmation -> "Verify TV"
+                                state.signatureConflictPackage != null -> "Confirm"
+                                state.autoRollbackPerformed -> "Restored"
                                 state.failedReason != null -> "Failed"
                                 else -> "Clean"
                             }
@@ -213,11 +230,17 @@ fun AllCleanProgressDialog(
                         Text(
                             text = when {
                                 state.awaitingLauncherConfirmation -> "Can you see it?"
+                                state.signatureConflictPackage != null -> "Signature conflict"
+                                state.autoRollbackPerformed -> "Safely restored"
                                 state.failedReason != null -> "Action failed"
                                 state.isComplete -> "Your TV is clean"
                                 else -> "Making it clean"
                             },
-                            color = if (state.failedReason != null) extended.danger else Color.White,
+                            color = when {
+                                state.signatureConflictPackage != null -> Color(0xFFE7C77E)
+                                state.failedReason != null -> extended.danger
+                                else -> Color.White
+                            },
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Light,
                             maxLines = 1,
@@ -335,23 +358,111 @@ fun AllCleanProgressDialog(
                     }
                 }
 
-                // Honest Error Banner (never fake success!)
-                state.failedReason?.let { errText ->
+                // Signature Mismatch Confirmation Card (INSTALL_FAILED_UPDATE_INCOMPATIBLE)
+                state.signatureConflictPackage?.let { conflictPkg ->
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = extended.danger.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.7f)),
-                        modifier = Modifier.fillMaxWidth().testTag("all_clean_error_banner")
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF1A1610),
+                        border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.72f)),
+                        modifier = Modifier.fillMaxWidth().testTag("all_clean_signature_conflict_card")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = extended.danger, modifier = Modifier.size(18.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Pipeline stopped safely (stock TV unchanged)", style = MaterialTheme.typography.labelMedium, color = extended.danger, fontWeight = FontWeight.Bold)
-                                Text(errText, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFD6D6))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Shield,
+                                    contentDescription = null,
+                                    tint = Color(0xFFE7C77E),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Signature mismatch on $conflictPkg",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color(0xFFFFE29A),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "An existing version of $conflictPkg on your TV was signed with a different key (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Your pre-change Restore Point is saved — confirm to safely uninstall and reinstall only this launcher package.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD8DEE9)
+                            )
+                            state.signatureConflictDetail?.takeIf { it.isNotBlank() }?.let { rawDetail ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFF0B0D12),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                ) {
+                                    Text(
+                                        text = rawDetail.take(360),
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFE7C77E),
+                                        modifier = Modifier.fillMaxWidth().padding(8.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onConfirmSignatureReinstall,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFE7C77E),
+                                        contentColor = Color(0xFF07080B)
+                                    ),
+                                    modifier = Modifier.weight(1f).testTag("all_clean_confirm_sig_reinstall_btn")
+                                ) {
+                                    Text("Uninstall & Reinstall", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onDismissSignatureConflict,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    modifier = Modifier.weight(1f).testTag("all_clean_dismiss_sig_conflict_btn")
+                                ) {
+                                    Text("Keep TV Unchanged", color = Color(0xFFD8DEE9), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Honest Error Banner (never fake success!)
+                if (state.signatureConflictPackage == null) {
+                    state.failedReason?.let { errText ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = extended.danger.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, extended.danger.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth().testTag("all_clean_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = extended.danger, modifier = Modifier.size(18.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (state.autoRollbackPerformed) {
+                                            "Auto-restored stock TV Home safely"
+                                        } else {
+                                            "Pipeline stopped safely (stock TV unchanged)"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = extended.danger,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(errText, style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFD6D6))
+                                }
                             }
                         }
                     }

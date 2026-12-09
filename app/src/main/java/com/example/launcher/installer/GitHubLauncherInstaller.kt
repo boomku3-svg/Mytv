@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.example.adb.AdbClient
+import com.example.adb.AdbShellResult
 import com.example.adb.SafeDebloatEngine
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.model.InstalledLauncherInfo
@@ -47,13 +48,79 @@ data class GitHubRepoInspection(
     val summary: String = ""
 )
 
+data class PmInstallEvaluation(
+    val succeeded: Boolean,
+    val isSignatureConflict: Boolean,
+    val isInsufficientStorage: Boolean,
+    val isRetryableError: Boolean,
+    val summaryReason: String,
+    val rawDiagnostics: String
+)
+
+object PmInstallParser {
+    private val FAILURE_MARKERS = listOf(
+        "Failure [",
+        "INSTALL_FAILED_",
+        "INSTALL_PARSE_FAILED_",
+        "SecurityException",
+        "Permission denied",
+        "signatures do not match",
+        "UPDATE_INCOMPATIBLE",
+        "NO_MATCHING_ABIS",
+        "Exception occurred while executing"
+    )
+
+    fun evaluate(res: AdbShellResult): PmInstallEvaluation {
+        val combined = listOf(res.stdout, res.stderr, res.output)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+        val rawDiag = res.formatRawDiagnostics()
+        val hasSuccessToken = Regex("(?im)^\\s*Success\\b").containsMatchIn(combined) ||
+            combined.contains("Success", ignoreCase = true)
+        val hasFailureToken = FAILURE_MARKERS.any { combined.contains(it, ignoreCase = true) }
+
+        val isSignature = combined.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE", ignoreCase = true) ||
+            combined.contains("INSTALL_FAILED_SHARED_USER_INCOMPATIBLE", ignoreCase = true) ||
+            combined.contains("signatures do not match", ignoreCase = true)
+        val isStorage = combined.contains("INSUFFICIENT_STORAGE", ignoreCase = true)
+        val isRetryable = res.exitCode == -1 ||
+            combined.contains("session", ignoreCase = true) ||
+            combined.contains("lock", ignoreCase = true) ||
+            combined.contains("aborted", ignoreCase = true) ||
+            combined.contains("broken pipe", ignoreCase = true) ||
+            combined.contains("No such file", ignoreCase = true) ||
+            combined.contains("cannot open", ignoreCase = true) ||
+            combined.contains("stream ended without exit code", ignoreCase = true)
+
+        val succeeded = res.exitCode == 0 && hasSuccessToken && !hasFailureToken
+        val reason = when {
+            succeeded -> "Success"
+            isSignature -> "Signature mismatch (INSTALL_FAILED_UPDATE_INCOMPATIBLE)"
+            isStorage -> "TV storage full (INSTALL_FAILED_INSUFFICIENT_STORAGE)"
+            res.exitCode != 0 -> "pm install failed (exit ${res.exitCode}): ${combined.ifBlank { res.errorMessage ?: "non-zero exit" }.take(220)}"
+            hasFailureToken -> "pm install reported failure: ${combined.take(220)}"
+            else -> "pm install exited 0 without 'Success' output (${rawDiag.take(220)})"
+        }
+        return PmInstallEvaluation(
+            succeeded = succeeded,
+            isSignatureConflict = isSignature,
+            isInsufficientStorage = isStorage,
+            isRetryableError = isRetryable,
+            summaryReason = reason,
+            rawDiagnostics = rawDiag
+        )
+    }
+}
+
 data class AcquiredLauncherApk(
     val sourceKind: LauncherApkSourceKind,
     val apkFile: File,
     val packageName: String,
     val displayLabel: String,
     val versionName: String?,
-    val isTemporaryCacheFile: Boolean
+    val isTemporaryCacheFile: Boolean,
+    val splitApkFiles: List<File> = emptyList()
 )
 
 data class LauncherInstallPipelineResult(
@@ -67,7 +134,9 @@ data class LauncherInstallPipelineResult(
     val stockLauncherDisabled: String?,
     val detectedStockLauncher: String?,
     val message: String,
-    val exitCode: Int
+    val exitCode: Int,
+    val signatureConflict: Boolean = false,
+    val signatureConflictDetail: String? = null
 )
 
 /**
@@ -436,17 +505,24 @@ class GitHubLauncherInstaller(
             }
         }
 
-        // Priority 3: Upgraded built-in dual-mode TV Launcher fallback
+        // Priority 3: Upgraded built-in dual-mode TV Launcher fallback (supports both single APK and App Bundle split APKs!)
         if (!allowBuiltinFallback) {
             return@withContext Result.failure(IllegalStateException("No prebuilt GitHub Release APK or local APK available."))
         }
         val selfApk = File(context.applicationInfo.sourceDir)
-        if (!selfApk.exists()) {
-            return@withContext Result.failure(IllegalStateException("Built-in TV launcher APK not found on device."))
+        if (!selfApk.exists() || selfApk.length() < 10_000L) {
+            return@withContext Result.failure(IllegalStateException("Built-in TV launcher APK binary not found on phone (${selfApk.absolutePath})."))
         }
+        val verifiedSelf = verifyApkFile(selfApk)
+            ?: return@withContext Result.failure(IllegalStateException("Built-in TV launcher APK failed archive verification (${selfApk.absolutePath})."))
+        val splitFiles = context.applicationInfo.splitSourceDirs
+            ?.map { File(it) }
+            ?.filter { it.exists() && it.length() > 0L }
+            .orEmpty()
+        val splitInfo = if (splitFiles.isNotEmpty()) " (+${splitFiles.size} split APKs)" else " (${selfApk.length() / 1024} KB)"
         onLog(
             "Launcher Source",
-            "No prebuilt .apk in ${inspection?.ownerRepo ?: "repo"} Releases — using upgraded Built-In Apple TV Launcher (${context.packageName})",
+            "No prebuilt .apk in ${inspection?.ownerRepo ?: "repo"} Releases — verified Built-In Apple TV Launcher (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
             false,
             0
         )
@@ -454,10 +530,11 @@ class GitHubLauncherInstaller(
             AcquiredLauncherApk(
                 sourceKind = LauncherApkSourceKind.BUILTIN_TV_LAUNCHER,
                 apkFile = selfApk,
-                packageName = context.packageName,
+                packageName = verifiedSelf.first,
                 displayLabel = "My TV Home (Apple TV Style)",
-                versionName = null,
-                isTemporaryCacheFile = false
+                versionName = verifiedSelf.second,
+                isTemporaryCacheFile = false,
+                splitApkFiles = splitFiles
             )
         )
     }
@@ -476,69 +553,220 @@ class GitHubLauncherInstaller(
         acquired: AcquiredLauncherApk,
         config: ThemeAndLauncherConfig,
         disableStockAfterVerify: Boolean,
+        allowUninstallOnSignatureConflict: Boolean = false,
+        reconnectIfNeeded: suspend () -> Boolean = { false },
         onProgress: (String, Float) -> Unit,
         onLog: (tag: String, msg: String, isError: Boolean, exitCode: Int?) -> Unit
     ): LauncherInstallPipelineResult = withContext(Dispatchers.IO) {
         val targetPkg = acquired.packageName
         val isBuiltIn = acquired.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER && targetPkg == SafeDebloatEngine.MYTV_PACKAGE_NAME
+        val allApkFiles = listOf(acquired.apkFile) + acquired.splitApkFiles
+
+        suspend fun verifyAdbAliveOrReconnect(): Boolean {
+            val check = adbClient.shellWithExitCode("echo mytv_state_ok", timeoutMs = 10_000)
+            if (check.success && check.stdout.contains("mytv_state_ok")) return true
+            onLog("Auto-Fix ADB", "ADB state check failed (${check.formatRawDiagnostics()}) — attempting reconnect...", false, check.exitCode)
+            val reconnected = reconnectIfNeeded()
+            if (reconnected) {
+                val recheck = adbClient.shellWithExitCode("echo mytv_state_ok", timeoutMs = 10_000)
+                if (recheck.success && recheck.stdout.contains("mytv_state_ok")) {
+                    onLog("Auto-Fix ADB", "ADB connection restored cleanly (exit=0)", false, 0)
+                    return true
+                }
+            }
+            onLog("ADB Reconnect Failed", "Could not re-establish ADB shell session.", true, -1)
+            return false
+        }
+
+        suspend fun pushAndRunInstall(attemptLabel: String): Pair<Boolean, PmInstallEvaluation> {
+            // Pre-clean stale temp APK files before pushing
+            adbClient.shellWithExitCode("rm -f $REMOTE_TEMP_LAUNCHER_APK /data/local/tmp/cleanyourtv_split_*.apk")
+
+            if (allApkFiles.size == 1) {
+                // Single signed APK push + `pm install -r -d`
+                val singleFile = allApkFiles.first()
+                onProgress("Pushing ${acquired.displayLabel} (${singleFile.length() / 1024} KB)...", 0.14f)
+                val pushRes = FileInputStream(singleFile).use { stream ->
+                    adbClient.pushStream(
+                        inputStream = stream,
+                        totalBytes = singleFile.length(),
+                        remotePath = REMOTE_TEMP_LAUNCHER_APK,
+                        onProgress = { pct ->
+                            onProgress("Uploading APK (${(pct * 100).toInt()}%)...", 0.14f + pct * 0.34f)
+                        }
+                    )
+                }
+                if (pushRes.isFailure) {
+                    val err = pushRes.exceptionOrNull()?.message ?: "ADB sync push failed"
+                    onLog("adb push ($attemptLabel)", err, true, -1)
+                    return false to PmInstallEvaluation(
+                        succeeded = false,
+                        isSignatureConflict = false,
+                        isInsufficientStorage = false,
+                        isRetryableError = true,
+                        summaryReason = "Failed to push launcher APK to TV: $err",
+                        rawDiagnostics = "exit=-1 | stderr=$err"
+                    )
+                }
+                onLog("adb push ($attemptLabel)", "Uploaded ${singleFile.length() / 1024} KB to $REMOTE_TEMP_LAUNCHER_APK", false, 0)
+
+                // Verify file landed on TV with non-zero bytes
+                val statRes = adbClient.shellWithExitCode("ls -l $REMOTE_TEMP_LAUNCHER_APK")
+                onLog("verify temp apk", statRes.formatRawDiagnostics(), !statRes.success, statRes.exitCode)
+
+                onProgress("Installing $targetPkg on Android TV...", 0.54f)
+                val installRes = adbClient.shellWithExitCode(
+                    command = "pm install -r -d $REMOTE_TEMP_LAUNCHER_APK",
+                    timeoutMs = 95_000
+                )
+                val eval = PmInstallParser.evaluate(installRes)
+                onLog(
+                    "pm install -r -d ($attemptLabel)",
+                    eval.rawDiagnostics,
+                    !eval.succeeded,
+                    installRes.exitCode
+                )
+                return eval.succeeded to eval
+            } else {
+                // Multi-APK split session (`pm install-create -r -d` -> `pm install-write` -> `pm install-commit`)
+                val totalBytes = allApkFiles.sumOf { it.length() }
+                onProgress("Pushing ${allApkFiles.size} APK splits (${totalBytes / 1024} KB)...", 0.14f)
+                val remoteSplits = mutableListOf<Pair<String, Long>>()
+                var uploadedSoFar = 0L
+                for ((idx, f) in allApkFiles.withIndex()) {
+                    val remotePath = "/data/local/tmp/cleanyourtv_split_$idx.apk"
+                    val pushRes = FileInputStream(f).use { stream ->
+                        adbClient.pushStream(
+                            inputStream = stream,
+                            totalBytes = f.length(),
+                            remotePath = remotePath,
+                            onProgress = { pct ->
+                                val overall = (uploadedSoFar + (f.length() * pct)).toFloat() / totalBytes.coerceAtLeast(1L).toFloat()
+                                onProgress("Uploading split ${idx + 1}/${allApkFiles.size} (${(overall * 100).toInt()}%)...", 0.14f + overall * 0.34f)
+                            }
+                        )
+                    }
+                    if (pushRes.isFailure) {
+                        val err = pushRes.exceptionOrNull()?.message ?: "Split push failed"
+                        onLog("adb push split #$idx ($attemptLabel)", err, true, -1)
+                        return false to PmInstallEvaluation(
+                            succeeded = false,
+                            isSignatureConflict = false,
+                            isInsufficientStorage = false,
+                            isRetryableError = true,
+                            summaryReason = "Failed to push split APK #$idx: $err",
+                            rawDiagnostics = "exit=-1 | stderr=$err"
+                        )
+                    }
+                    uploadedSoFar += f.length()
+                    remoteSplits.add(remotePath to f.length())
+                }
+                onLog("adb push splits ($attemptLabel)", "Uploaded ${allApkFiles.size} APK files (${totalBytes / 1024} KB total)", false, 0)
+
+                onProgress("Committing multi-APK install session for $targetPkg...", 0.54f)
+                val createRes = adbClient.shellWithExitCode("pm install-create -r -d -S $totalBytes", timeoutMs = 30_000)
+                val sessionId = Regex("\\[(\\d+)]").find(createRes.output)?.groupValues?.getOrNull(1)
+                onLog("pm install-create", createRes.formatRawDiagnostics(), sessionId == null, createRes.exitCode)
+                if (sessionId == null) {
+                    val eval = PmInstallParser.evaluate(createRes)
+                    return false to eval.copy(isRetryableError = true)
+                }
+
+                for ((idx, pair) in remoteSplits.withIndex()) {
+                    val (remotePath, sz) = pair
+                    val writeRes = adbClient.shellWithExitCode(
+                        "pm install-write -S $sz $sessionId split_$idx.apk $remotePath",
+                        timeoutMs = 45_000
+                    )
+                    if (!writeRes.success) {
+                        onLog("pm install-write #$idx", writeRes.formatRawDiagnostics(), true, writeRes.exitCode)
+                        adbClient.shellWithExitCode("pm install-abandon $sessionId")
+                        val eval = PmInstallParser.evaluate(writeRes)
+                        return false to eval.copy(isRetryableError = true)
+                    }
+                }
+                val commitRes = adbClient.shellWithExitCode("pm install-commit $sessionId", timeoutMs = 95_000)
+                val eval = PmInstallParser.evaluate(commitRes)
+                onLog("pm install-commit ($attemptLabel)", eval.rawDiagnostics, !eval.succeeded, commitRes.exitCode)
+                return eval.succeeded to eval
+            }
+        }
 
         try {
-            // 1. Push APK to /data/local/tmp/cleanyourtv_launcher.apk
-            onProgress("Pushing ${acquired.displayLabel} to TV...", 0.12f)
-            val pushRes = FileInputStream(acquired.apkFile).use { stream ->
-                adbClient.pushStream(
-                    inputStream = stream,
-                    totalBytes = acquired.apkFile.length(),
-                    remotePath = REMOTE_TEMP_LAUNCHER_APK,
-                    onProgress = { pct ->
-                        onProgress("Uploading APK (${(pct * 100).toInt()}%)...", 0.12f + pct * 0.36f)
+            // 1 & 2. Push APK & run `pm install -r -d` with automatic error recovery!
+            var (installSucceeded, eval) = pushAndRunInstall("attempt 1")
+
+            // Auto-Fix A: Low storage -> trim caches and retry once
+            if (!installSucceeded && eval.isInsufficientStorage) {
+                onLog("Auto-Fix Storage", "INSUFFICIENT_STORAGE detected — trimming TV caches & retrying install...", false, null)
+                adbClient.shellWithExitCode("pm trim-caches 999G", timeoutMs = 30_000)
+                val retry = pushAndRunInstall("storage-retry")
+                installSucceeded = retry.first
+                eval = retry.second
+            }
+
+            // Auto-Fix B: Signature conflict (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)
+            if (!installSucceeded && eval.isSignatureConflict) {
+                if (!allowUninstallOnSignatureConflict) {
+                    onLog(
+                        "Signature Conflict",
+                        "Existing $targetPkg has a different signing key (${eval.rawDiagnostics}). Awaiting explicit user confirmation before uninstalling target launcher only.",
+                        true,
+                        1
+                    )
+                    return@withContext LauncherInstallPipelineResult(
+                        success = false,
+                        packageName = targetPkg,
+                        resolvedComponent = null,
+                        sourceKind = acquired.sourceKind,
+                        verifiedInstalled = false,
+                        verifiedForeground = false,
+                        foregroundActivityAfterLaunch = "",
+                        stockLauncherDisabled = null,
+                        detectedStockLauncher = null,
+                        message = "Signature mismatch on $targetPkg — confirm safe uninstall & reinstall.",
+                        exitCode = 1,
+                        signatureConflict = true,
+                        signatureConflictDetail = eval.rawDiagnostics
+                    )
+                } else {
+                    // User explicitly confirmed uninstall-and-reinstall for THIS target launcher package only!
+                    if (DebloatCatalog.isProtectedPackage(targetPkg)) {
+                        val guardMsg = "Refused to uninstall protected OS package $targetPkg."
+                        onLog("Anti-Brick Shield", guardMsg, true, 1)
+                        return@withContext LauncherInstallPipelineResult(
+                            success = false, packageName = targetPkg, resolvedComponent = null, sourceKind = acquired.sourceKind,
+                            verifiedInstalled = false, verifiedForeground = false, foregroundActivityAfterLaunch = "",
+                            stockLauncherDisabled = null, detectedStockLauncher = null, message = guardMsg, exitCode = 1
+                        )
                     }
-                )
-            }
-            if (pushRes.isFailure) {
-                val err = pushRes.exceptionOrNull()?.message ?: "ADB sync push failed"
-                onLog("adb push $REMOTE_TEMP_LAUNCHER_APK", err, true, -1)
-                return@withContext LauncherInstallPipelineResult(
-                    success = false,
-                    packageName = targetPkg,
-                    resolvedComponent = null,
-                    sourceKind = acquired.sourceKind,
-                    verifiedInstalled = false,
-                    verifiedForeground = false,
-                    foregroundActivityAfterLaunch = "",
-                    stockLauncherDisabled = null,
-                    detectedStockLauncher = null,
-                    message = "Failed to push launcher APK to TV: $err",
-                    exitCode = -1
-                )
-            }
-            onLog("adb push $REMOTE_TEMP_LAUNCHER_APK", "Uploaded ${acquired.apkFile.length() / 1024} KB", false, 0)
-
-            // 2. Install via `pm install -r -d /data/local/tmp/cleanyourtv_launcher.apk`
-            onProgress("Installing $targetPkg on Android TV...", 0.54f)
-            var installRes = adbClient.shellWithExitCode("pm install -r -d $REMOTE_TEMP_LAUNCHER_APK")
-            onLog(
-                "pm install -r -d $REMOTE_TEMP_LAUNCHER_APK",
-                installRes.output.ifBlank { installRes.errorMessage ?: "No output" },
-                !installRes.success || !installRes.output.contains("Success", ignoreCase = true),
-                installRes.exitCode
-            )
-
-            // Auto-fix low storage ONLY if specifically reported by pm install
-            if (installRes.output.contains("INSUFFICIENT_STORAGE", ignoreCase = true)) {
-                onLog("Auto-Fix Storage", "INSUFFICIENT_STORAGE detected — trimming TV caches and retrying install...", false, null)
-                adbClient.shellWithExitCode("pm trim-caches 999G")
-                installRes = adbClient.shellWithExitCode("pm install -r -d $REMOTE_TEMP_LAUNCHER_APK")
-                onLog("pm install retry", installRes.output.ifBlank { "No output" }, !installRes.success, installRes.exitCode)
+                    onLog("Auto-Fix Signature", "User confirmed safe reinstall — running `pm uninstall $targetPkg` (restore point saved)...", false, null)
+                    val unRes = adbClient.shellWithExitCode("pm uninstall $targetPkg", timeoutMs = 30_000)
+                    onLog("pm uninstall $targetPkg", unRes.formatRawDiagnostics(), !unRes.success, unRes.exitCode)
+                    val retry = pushAndRunInstall("signature-reinstall")
+                    installSucceeded = retry.first
+                    eval = retry.second
+                }
             }
 
-            // 3. Always remove temp APK from /data/local/tmp/
-            val cleanupRes = adbClient.shellWithExitCode("rm -f $REMOTE_TEMP_LAUNCHER_APK")
-            onLog("rm -f $REMOTE_TEMP_LAUNCHER_APK", if (cleanupRes.success) "Cleaned temp APK" else cleanupRes.output, !cleanupRes.success, cleanupRes.exitCode)
+            // Auto-Fix C: Stale temp file / session lock / dropped ADB stream -> clean `/data/local/tmp/*.apk`, verify ADB state, retry once!
+            if (!installSucceeded && !eval.isSignatureConflict && eval.isRetryableError) {
+                onLog("Auto-Fix Install Retry", "Install error detected (${eval.summaryReason}) — cleaning /data/local/tmp/*.apk, verifying ADB state & retrying once...", false, null)
+                val alive = verifyAdbAliveOrReconnect()
+                if (alive) {
+                    val cleanAll = adbClient.shellWithExitCode("rm -f /data/local/tmp/*.apk")
+                    onLog("Auto-Fix Cleanup", "Cleaned /data/local/tmp/*.apk (${cleanAll.formatRawDiagnostics()})", false, cleanAll.exitCode)
+                    val retry = pushAndRunInstall("auto-fix retry")
+                    installSucceeded = retry.first
+                    eval = retry.second
+                }
+            }
 
-            val installSucceeded = installRes.exitCode == 0 && installRes.output.contains("Success", ignoreCase = true)
+            // 3. Always remove temp APK(s) from /data/local/tmp/
+            val cleanupRes = adbClient.shellWithExitCode("rm -f $REMOTE_TEMP_LAUNCHER_APK /data/local/tmp/cleanyourtv_split_*.apk")
+            onLog("rm -f $REMOTE_TEMP_LAUNCHER_APK", if (cleanupRes.success) "Cleaned temp APK(s) (exit=0)" else cleanupRes.formatRawDiagnostics(), !cleanupRes.success, cleanupRes.exitCode)
+
             if (!installSucceeded) {
-                val errDetail = installRes.output.ifBlank { installRes.errorMessage ?: "pm install returned exit code ${installRes.exitCode}" }
                 return@withContext LauncherInstallPipelineResult(
                     success = false,
                     packageName = targetPkg,
@@ -549,23 +777,34 @@ class GitHubLauncherInstaller(
                     foregroundActivityAfterLaunch = "",
                     stockLauncherDisabled = null,
                     detectedStockLauncher = null,
-                    message = "APK installation failed (exit ${installRes.exitCode}): $errDetail",
-                    exitCode = installRes.exitCode
+                    message = "${eval.summaryReason}\n${eval.rawDiagnostics}",
+                    exitCode = if (eval.rawDiagnostics.contains("exit=0")) 1 else -1
                 )
             }
 
-            // 4. Confirm package is actually installed via `pm list packages` BEFORE touching any other launcher!
+            // 4. Confirm package is actually installed via `pm list packages` (with `cmd package dump` fallback) BEFORE touching any other launcher!
             onProgress("Verifying $targetPkg in TV package manager...", 0.68f)
             val listRes = adbClient.shellWithExitCode("pm list packages $targetPkg")
-            val packageInstalled = listRes.output.lineSequence()
+            var packageInstalled = listRes.output.lineSequence()
                 .map { it.trim().removePrefix("package:") }
                 .any { it == targetPkg }
-            onLog(
-                "pm list packages $targetPkg",
-                if (packageInstalled) "Confirmed installed: package:$targetPkg" else "NOT FOUND in pm list packages! Output: ${listRes.output}",
-                !packageInstalled,
-                listRes.exitCode
-            )
+            if (!packageInstalled) {
+                val dumpRes = adbClient.shellWithExitCode("cmd package dump $targetPkg | grep -m 1 \"Package \\[$targetPkg\\]\"")
+                packageInstalled = dumpRes.exitCode == 0 && dumpRes.output.contains("Package [$targetPkg]")
+                onLog(
+                    "cmd package dump $targetPkg",
+                    if (packageInstalled) "Confirmed via package dump: Package [$targetPkg]" else dumpRes.formatRawDiagnostics(),
+                    !packageInstalled,
+                    dumpRes.exitCode
+                )
+            } else {
+                onLog(
+                    "pm list packages $targetPkg",
+                    "Confirmed installed: package:$targetPkg (exit=${listRes.exitCode})",
+                    false,
+                    listRes.exitCode
+                )
+            }
             if (!packageInstalled) {
                 return@withContext LauncherInstallPipelineResult(
                     success = false,
@@ -577,7 +816,7 @@ class GitHubLauncherInstaller(
                     foregroundActivityAfterLaunch = "",
                     stockLauncherDisabled = null,
                     detectedStockLauncher = null,
-                    message = "Package $targetPkg was not found after pm install — aborting before modifying stock launcher.",
+                    message = "Package $targetPkg was not found in pm list packages / cmd package dump — aborting before modifying stock launcher.",
                     exitCode = 1
                 )
             }
@@ -598,7 +837,7 @@ class GitHubLauncherInstaller(
                 val setHomeRes = adbClient.shellWithExitCode("cmd package set-home-activity $resolvedHome")
                 onLog(
                     "cmd package set-home-activity $resolvedHome",
-                    setHomeRes.output.ifBlank { if (setHomeRes.success) "Default Home set" else "Failed" },
+                    setHomeRes.formatRawDiagnostics(),
                     !setHomeRes.success,
                     setHomeRes.exitCode
                 )
@@ -611,32 +850,53 @@ class GitHubLauncherInstaller(
                 )
             }
 
-            // 6. Launch cleanly (avoiding stale singleTask "Warning: Activity not started"!) and verify foreground changed!
+            // 6. Launch cleanly and verify foreground changed — with automatic dual retries (am start + monkey Leanback + HOME key)!
             onProgress("Launching $targetPkg & verifying TV foreground...", 0.86f)
-            val launchCmd = when {
+            val primaryLaunchCmd = when {
                 isBuiltIn && resolvedHome != null ->
-                    // `-W -S` cleanly stops any stale top-most instance so TvLauncherActivity genuinely renders fresh!
                     "am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n $resolvedHome --es look_id \"${config.launcherLookId}\""
                 else ->
                     "monkey -p $targetPkg -c android.intent.category.LEANBACK_LAUNCHER 1"
             }
-            var launchRes = adbClient.shellWithExitCode(launchCmd)
-            onLog(launchCmd, launchRes.output.ifBlank { "Exit ${launchRes.exitCode}" }, !launchRes.success, launchRes.exitCode)
+            var launchRes = adbClient.shellWithExitCode(primaryLaunchCmd, timeoutMs = 25_000)
+            onLog(primaryLaunchCmd, launchRes.formatRawDiagnostics(), !launchRes.success, launchRes.exitCode)
 
-            // Fallback launch if monkey returned non-zero or no events injected
-            if (!launchRes.success || launchRes.output.contains("No activities found", ignoreCase = true)) {
-                val fallbackCmd = if (resolvedHome != null) {
+            delay(1000L)
+            var foregroundNow = readCurrentForegroundActivity()
+            var verifiedForeground = foregroundNow.contains(targetPkg, ignoreCase = true)
+
+            // Retry 1 (Auto-Fix Launch): try monkey Leanback if primary was am start, or am start -W -S if primary was monkey
+            if (!verifiedForeground) {
+                val retryCmd1 = if (primaryLaunchCmd.startsWith("am start")) {
+                    "monkey -p $targetPkg -c android.intent.category.LEANBACK_LAUNCHER 1"
+                } else if (resolvedHome != null) {
                     "am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n $resolvedHome"
                 } else {
                     "monkey -p $targetPkg 1"
                 }
-                launchRes = adbClient.shellWithExitCode(fallbackCmd)
-                onLog("Fallback Launch: $fallbackCmd", launchRes.output.ifBlank { "Exit ${launchRes.exitCode}" }, !launchRes.success, launchRes.exitCode)
+                onLog("Auto-Fix Launch (Retry 1)", "Foreground was \"${foregroundNow.ifBlank { "unknown" }}\" — retrying via: $retryCmd1", false, null)
+                launchRes = adbClient.shellWithExitCode(retryCmd1, timeoutMs = 25_000)
+                onLog(retryCmd1, launchRes.formatRawDiagnostics(), !launchRes.success, launchRes.exitCode)
+                delay(1000L)
+                foregroundNow = readCurrentForegroundActivity()
+                verifiedForeground = foregroundNow.contains(targetPkg, ignoreCase = true)
             }
 
-            delay(1100L)
-            val foregroundNow = readCurrentForegroundActivity()
-            val verifiedForeground = foregroundNow.contains(targetPkg, ignoreCase = true)
+            // Retry 2 (Auto-Fix Launch): explicit am start + HOME keyevent if still not in foreground
+            if (!verifiedForeground) {
+                val retryCmd2 = if (resolvedHome != null) {
+                    "am start -W -S -n $resolvedHome"
+                } else {
+                    "monkey -p $targetPkg 1"
+                }
+                onLog("Auto-Fix Launch (Retry 2)", "Still not in foreground — retrying via: $retryCmd2", false, null)
+                launchRes = adbClient.shellWithExitCode(retryCmd2, timeoutMs = 25_000)
+                onLog(retryCmd2, launchRes.formatRawDiagnostics(), !launchRes.success, launchRes.exitCode)
+                delay(900L)
+                foregroundNow = readCurrentForegroundActivity()
+                verifiedForeground = foregroundNow.contains(targetPkg, ignoreCase = true)
+            }
+
             onLog(
                 "Foreground Activity Check",
                 if (verifiedForeground) "Verified LIVE in foreground: $foregroundNow" else "Foreground is still: ${foregroundNow.ifBlank { "unknown" }} (expected $targetPkg)",
@@ -664,7 +924,7 @@ class GitHubLauncherInstaller(
                     )
                 onLog(
                     "pm disable-user --user 0 $detectedStock",
-                    disRes.output.ifBlank { disRes.errorMessage ?: "Exit ${disRes.exitCode}" },
+                    disRes.formatRawDiagnostics(),
                     !disOk,
                     disRes.exitCode
                 )
@@ -684,12 +944,12 @@ class GitHubLauncherInstaller(
             }
 
             onProgress(
-                if (verifiedForeground) "${acquired.displayLabel} is live on your TV!" else "Installed $targetPkg (check TV screen)",
+                if (verifiedForeground) "${acquired.displayLabel} is live on your TV!" else "Installed $targetPkg (foreground check failed)",
                 1f
             )
 
             LauncherInstallPipelineResult(
-                success = verifiedForeground || (packageInstalled && launchRes.exitCode == 0),
+                success = verifiedForeground,
                 packageName = targetPkg,
                 resolvedComponent = resolvedHome,
                 sourceKind = acquired.sourceKind,
@@ -704,11 +964,12 @@ class GitHubLauncherInstaller(
                     verifiedForeground ->
                         "${acquired.displayLabel} ($targetPkg) installed and verified active on your TV!"
                     else ->
-                        "Installed $targetPkg, but foreground activity reported \"$foregroundNow\". Press Home on TV or check logs."
+                        "Installed $targetPkg, but launcher failed to open in foreground (active: \"$foregroundNow\")."
                 },
-                exitCode = if (verifiedForeground) 0 else launchRes.exitCode
+                exitCode = if (verifiedForeground) 0 else 1
             )
         } finally {
+            runCatching { adbClient.shellWithExitCode("rm -f $REMOTE_TEMP_LAUNCHER_APK /data/local/tmp/cleanyourtv_split_*.apk") }
             if (acquired.isTemporaryCacheFile) {
                 runCatching { acquired.apkFile.delete() }
             }

@@ -6,6 +6,7 @@ import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvProToolbox
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.model.InstalledTvApp
+import com.example.launcher.installer.PmInstallParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -85,13 +86,13 @@ class TvPackageManagerService(
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val flags = if (allowDowngrade) "-r -d" else "-r"
         val cmd = "pm install $flags \"$remoteApkPath\""
-        val res = adbClient.shellWithExitCode(cmd)
+        val res = adbClient.shellWithExitCode(cmd, timeoutMs = 95_000)
         if (cleanupTempAfter && remoteApkPath.startsWith("/data/local/tmp/")) {
             adbClient.shellWithExitCode("rm -f \"$remoteApkPath\"")
         }
-        val ok = res.exitCode == 0 && res.output.contains("Success", ignoreCase = true)
-        onLog(cmd, res.output.ifBlank { res.errorMessage ?: "No output" }, !ok, res.exitCode)
-        ok to if (ok) "APK installed on TV!" else "APK install failed (exit=${res.exitCode}): ${res.output.take(140)}"
+        val eval = PmInstallParser.evaluate(res)
+        onLog(cmd, eval.rawDiagnostics, !eval.succeeded, res.exitCode)
+        eval.succeeded to if (eval.succeeded) "APK installed on TV (Success)!" else "${eval.summaryReason} (${eval.rawDiagnostics.take(140)})"
     }
 
     suspend fun installSplitBundle(

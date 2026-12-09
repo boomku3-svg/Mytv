@@ -10,6 +10,7 @@ import com.example.data.model.DebloatPackageRule
 import com.example.data.model.InstalledTvApp
 import com.example.data.model.ThemeAndLauncherConfig
 import com.example.data.model.TvBrand
+import com.example.launcher.installer.PmInstallParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -344,6 +345,7 @@ class SafeDebloatEngine(
         val remoteTempApk = "/data/local/tmp/cleanyourtv_launcher.apk"
         onProgress("Preparing TV config folders...", 0.08f)
         adbClient.shellWithExitCode("mkdir -p $TV_MYTV_DIR $TV_APP_FILES_DIR")
+        adbClient.shellWithExitCode("rm -f $remoteTempApk")
 
         onProgress("Pushing My TV dual-mode APK to TV...", 0.15f)
         val pushApk = FileInputStream(apkFile).use { stream ->
@@ -364,38 +366,47 @@ class SafeDebloatEngine(
         onLog("sync push $remoteTempApk", "APK uploaded (${apkFile.length() / 1024} KB)", false)
 
         onProgress("Installing My TV Launcher on TV...", 0.62f)
-        var installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk")
-        onLog(
-            "pm install -r -d $remoteTempApk [exit=${installRes.exitCode}]",
-            installRes.output.ifBlank { installRes.errorMessage ?: "No output" },
-            !installRes.success || !installRes.output.contains("Success", ignoreCase = true)
-        )
+        var installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk", timeoutMs = 95_000)
+        var eval = PmInstallParser.evaluate(installRes)
+        onLog("pm install -r -d $remoteTempApk", eval.rawDiagnostics, !eval.succeeded)
 
-        if (installRes.output.contains("INSUFFICIENT_STORAGE", ignoreCase = true)) {
+        if (!eval.succeeded && eval.isInsufficientStorage) {
             onLog("Auto-Fix Storage", "TV storage low — running pm trim-caches 999G & retrying install...", false)
-            adbClient.shellWithExitCode("pm trim-caches 999G")
-            installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk")
-            onLog("pm install retry [exit=${installRes.exitCode}]", installRes.output, !installRes.success)
+            adbClient.shellWithExitCode("pm trim-caches 999G", timeoutMs = 30_000)
+            installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk", timeoutMs = 95_000)
+            eval = PmInstallParser.evaluate(installRes)
+            onLog("pm install storage-retry", eval.rawDiagnostics, !eval.succeeded)
+        } else if (!eval.succeeded && eval.isRetryableError) {
+            onLog("Auto-Fix Retry", "Cleaning stale /data/local/tmp/*.apk and retrying pm install once...", false)
+            adbClient.shellWithExitCode("rm -f /data/local/tmp/*.apk")
+            FileInputStream(apkFile).use { stream ->
+                adbClient.pushStream(stream, apkFile.length(), remoteTempApk)
+            }
+            installRes = adbClient.shellWithExitCode("pm install -r -d $remoteTempApk", timeoutMs = 95_000)
+            eval = PmInstallParser.evaluate(installRes)
+            onLog("pm install auto-fix retry", eval.rawDiagnostics, !eval.succeeded)
         }
 
         // Always remove temp APK from /data/local/tmp/
         adbClient.shellWithExitCode("rm -f $remoteTempApk")
 
-        val installOk = installRes.exitCode == 0 && installRes.output.contains("Success", ignoreCase = true)
-        if (!installOk) {
-            val errDetail = installRes.output.ifBlank { installRes.errorMessage ?: "exit=${installRes.exitCode}" }
+        if (!eval.succeeded) {
             return@withContext LauncherTakeoverResult(
                 success = false,
-                message = "APK installation failed (exit ${installRes.exitCode}): $errDetail",
+                message = "${eval.summaryReason} (${eval.rawDiagnostics})",
                 verifiedActiveHome = false,
                 detectedStockLauncher = null
             )
         }
 
-        // Confirm package exists in pm list packages BEFORE changing Home or disabling stock launcher
+        // Confirm package exists in pm list packages (or cmd package dump) BEFORE changing Home or disabling stock launcher
         val listCheck = adbClient.shellWithExitCode("pm list packages $MYTV_PACKAGE_NAME")
-        val pkgConfirmed = listCheck.output.lineSequence().any { it.trim() == "package:$MYTV_PACKAGE_NAME" }
-        onLog("pm list packages $MYTV_PACKAGE_NAME", if (pkgConfirmed) "Confirmed installed" else "Package not found!", !pkgConfirmed)
+        var pkgConfirmed = listCheck.output.lineSequence().any { it.trim() == "package:$MYTV_PACKAGE_NAME" }
+        if (!pkgConfirmed) {
+            val dumpCheck = adbClient.shellWithExitCode("cmd package dump $MYTV_PACKAGE_NAME | grep -m 1 \"Package \\[$MYTV_PACKAGE_NAME\\]\"")
+            pkgConfirmed = dumpCheck.exitCode == 0 && dumpCheck.output.contains("Package [$MYTV_PACKAGE_NAME]")
+        }
+        onLog("pm list packages $MYTV_PACKAGE_NAME", if (pkgConfirmed) "Confirmed installed" else "Package not found! (${listCheck.formatRawDiagnostics()})", !pkgConfirmed)
         if (!pkgConfirmed) {
             return@withContext LauncherTakeoverResult(
                 success = false,

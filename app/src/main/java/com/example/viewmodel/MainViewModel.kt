@@ -1537,7 +1537,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startAllCleanCleanYourTv(repoUrlOverride: String? = null) {
+    fun startAllCleanCleanYourTv(
+        repoUrlOverride: String? = null,
+        allowUninstallOnSignatureConflict: Boolean = false
+    ) {
         if (_uiState.value.allCleanState.isRunning) return
         allCleanJob?.cancel()
         watchdogJob?.cancel()
@@ -1624,6 +1627,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repoUrl = activeRepoUrl,
                 localApkUri = selectedLocalLauncherApkUri,
                 disableStockLauncherAfterVerify = true,
+                allowUninstallOnSignatureConflict = allowUninstallOnSignatureConflict,
                 reconnectIfNeeded = {
                     val rec = adbClient.connect(tvIp, tvPort) {}
                     rec is AdbConnectResult.Connected
@@ -1697,6 +1701,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         resolvedLauncherPackage = result.resolvedLauncherPackage,
                         launcherSourceLabel = result.launcherSourceLabel,
                         failedReason = result.failedReason,
+                        signatureConflictPackage = result.signatureConflictPackage,
+                        signatureConflictDetail = result.signatureConflictDetail,
+                        autoRollbackPerformed = result.autoRollbackPerformed,
                         currentStepTitle = result.summary
                     ),
                     statusBanner = result.summary,
@@ -1755,6 +1762,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshTvApps()
         refreshInstalledLaunchers()
         refreshTelemetry()
+    }
+
+    fun confirmSignatureConflictReinstall() {
+        val currentState = _uiState.value.allCleanState
+        val conflictPkg = currentState.signatureConflictPackage ?: return
+        val repoUrl = currentState.repoUrl.ifBlank { themeConfig.value.githubRepoUrl }
+        appendAllCleanLog(
+            "Auto-Fix Confirmed",
+            "User approved safe uninstall & reinstall for conflicting launcher $conflictPkg (pre-change Restore Point already saved).",
+            isError = false,
+            isAutoFix = true,
+            exitCode = 0
+        )
+        _uiState.update { s ->
+            s.copy(
+                allCleanState = s.allCleanState.copy(
+                    signatureConflictPackage = null,
+                    signatureConflictDetail = null,
+                    failedReason = null
+                )
+            )
+        }
+        startAllCleanCleanYourTv(
+            repoUrlOverride = repoUrl,
+            allowUninstallOnSignatureConflict = true
+        )
+    }
+
+    fun dismissSignatureConflict() {
+        _uiState.update { s ->
+            s.copy(
+                allCleanState = s.allCleanState.copy(
+                    signatureConflictPackage = null,
+                    signatureConflictDetail = null
+                ),
+                statusBanner = "Kept existing TV launcher unchanged after signature conflict.",
+                isStatusError = false
+            )
+        }
     }
 
     fun stopAndUndoAllClean() {
