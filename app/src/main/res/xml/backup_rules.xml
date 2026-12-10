@@ -1,13 +1,12 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Backup Rules (Requirements #57 & #81):
+    Excludes the hardware-backed Encrypted Keystore Vault and ADB RSA keys from backups
+    so subscription tokens or consent flags can never be extracted or cloned across devices.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="mytv_secure_vault.xml" />
+    <exclude domain="sharedpref" path="cleanos_ultra_3d_prefs.xml" />
+    <exclude domain="file" path="adbkey" />
+    <exclude domain="file" path="adbkey.pub" />
 </full-backup-content>

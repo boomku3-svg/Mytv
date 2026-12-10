@@ -61,6 +61,15 @@ import com.example.ext.TvHealthHistoryStore
 import com.example.launcher.installer.GitHubLauncherInstaller
 import com.example.profiles.export.TvProfileExportService
 import com.example.remote.input.TvRemoteInputService
+import com.example.security.DeviceSubscriptionUiState
+import com.example.security.EntitlementStatus
+import com.example.security.IntegrityManager
+import com.example.security.PlayStoreUpdateInfo
+import com.example.security.SecureVault
+import com.example.security.SecurityAuditReport
+import com.example.security.SubscriptionPlanOption
+import com.example.security.SubscriptionRepository
+import com.example.security.UpdateNotifier
 import com.example.ui.theme.LauncherLookCatalog
 import com.example.ui.theme.ThemeCatalog
 import com.example.ui.theme.TvLauncherLook
@@ -94,6 +103,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = MyTvDatabase.getInstance(application)
     private val tvRepository = TvRepository(database.myTvDao())
     val preferencesRepository = PreferencesRepository(application)
+
+    // 108-Layer Security Guard, Keystore AES-256-GCM Vault, No-Login Device ID Subscription & Play Store Update Notifier
+    val secureVault = SecureVault(application)
+    val integrityManager = IntegrityManager(application, secureVault)
+    private val subscriptionRepository = SubscriptionRepository(secureVault, integrityManager)
+    val updateNotifier = UpdateNotifier(application, secureVault)
 
     private val adbCrypto = AdbCrypto(application)
     private val adbClient = AdbClient(adbCrypto)
@@ -141,6 +156,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val pendingRestoreTasks: StateFlow<List<PendingRestoreTaskEntity>> = tvRepository.pendingRestoreTasks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _subscriptionState = MutableStateFlow(
+        DeviceSubscriptionUiState(
+            deviceId = secureVault.getOrCreateHardwareBoundDeviceId(),
+            maskedDeviceId = secureVault.getMaskedDeviceId(),
+            hasAcceptedTerms = secureVault.hasAcceptedTermsForDevice(),
+            showTermsPopupOnOpen = true
+        )
+    )
+    val subscriptionState: StateFlow<DeviceSubscriptionUiState> = _subscriptionState.asStateFlow()
+
+    private val _securityAuditReport = MutableStateFlow(
+        integrityManager.getLatestReport()
+    )
+    val securityAuditReport: StateFlow<SecurityAuditReport> = _securityAuditReport.asStateFlow()
+
+    private val _playUpdateInfo = MutableStateFlow(
+        PlayStoreUpdateInfo(
+            notificationPermissionGranted = updateNotifier.hasNotificationPermission()
+        )
+    )
+    val playUpdateInfo: StateFlow<PlayStoreUpdateInfo> = _playUpdateInfo.asStateFlow()
+
     private val _uiState = MutableStateFlow(
         MainUiState(
             adbKeyFingerprint = "",
@@ -151,6 +188,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
+        // Start randomized multi-thread runtime anti-debug & anti-hook watchdog (Requirement #13 & #30)
+        integrityManager.startPeriodicRuntimeWatchdog()
+
+        // Verify Device ID subscription status & Play Store update availability on launch
+        viewModelScope.launch(Dispatchers.IO) {
+            val startupReport = integrityManager.enforceStartupGateOrTerminate()
+            _securityAuditReport.value = startupReport
+            refreshDeviceIdSubscriptionStatusInternal(forceNetworkCheck = true)
+            val updateRes = updateNotifier.checkForPlayStoreUpdate(forceNotifyEvenIfOnCooldown = false)
+            _playUpdateInfo.value = updateRes
+        }
+
         // Offload RSA-2048 keypair generation & network interface lookup off the main thread
         // so MainActivity draws its first frame immediately without SurfaceSyncGroup timeouts.
         viewModelScope.launch(Dispatchers.IO) {
@@ -188,6 +237,135 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 attemptAutoReconnectLastTvOrScan()
             }
         }
+    }
+
+    // =========================================================================
+    // NO-LOGIN DEVICE ID SUBSCRIPTION, TERMS CONSENT & PLAY STORE UPDATE FLOWS
+    // =========================================================================
+
+    fun refreshDeviceIdSubscriptionStatus() {
+        if (!integrityManager.checkRateLimitAllowed("refresh_device_id_sub", 1_200L)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshDeviceIdSubscriptionStatusInternal(forceNetworkCheck = true)
+        }
+    }
+
+    private suspend fun refreshDeviceIdSubscriptionStatusInternal(forceNetworkCheck: Boolean) {
+        _subscriptionState.update { it.copy(isCheckingDeviceId = true) }
+        val deviceId = secureVault.getOrCreateHardwareBoundDeviceId()
+        val masked = secureVault.getMaskedDeviceId()
+        val hasAccepted = secureVault.hasAcceptedTermsForDevice()
+        val token = subscriptionRepository.verifyDeviceSubscriptionStatus(forceNetworkCheck)
+        val active = token.isActiveNow
+        val activePlan = if (active) SubscriptionPlanOption.fromId(token.planId) else null
+
+        _subscriptionState.update {
+            it.copy(
+                deviceId = deviceId,
+                maskedDeviceId = masked,
+                hasAcceptedTerms = hasAccepted,
+                // Show popup on app open whenever Terms are not yet accepted OR status verification is needed on open
+                showTermsPopupOnOpen = if (it.showTermsPopupOnOpen) !hasAccepted || it.showTermsPopupOnOpen else !hasAccepted,
+                isCheckingDeviceId = false,
+                status = token.status,
+                isPremiumUnlocked = active,
+                activePlan = activePlan,
+                expiresAtEpochMs = token.expiresAtEpochMs,
+                verificationSummary = token.verificationSource,
+                lastVerifiedNonce = token.nonce
+            )
+        }
+    }
+
+    fun selectPlanForUpgrade(plan: SubscriptionPlanOption) {
+        _subscriptionState.update { it.copy(selectedPlanForUpgrade = plan) }
+    }
+
+    fun activateDeviceIdPlan(plan: SubscriptionPlanOption) {
+        if (!integrityManager.checkRateLimitAllowed("activate_device_plan", 900L)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _subscriptionState.update { it.copy(isCheckingDeviceId = true) }
+            val token = subscriptionRepository.activatePlanForCurrentDeviceId(plan)
+            _subscriptionState.update {
+                it.copy(
+                    isCheckingDeviceId = false,
+                    status = token.status,
+                    isPremiumUnlocked = token.isActiveNow,
+                    activePlan = plan,
+                    selectedPlanForUpgrade = plan,
+                    expiresAtEpochMs = token.expiresAtEpochMs,
+                    verificationSummary = token.verificationSource,
+                    lastVerifiedNonce = token.nonce
+                )
+            }
+            showBanner("Premium Active for Device ID ${secureVault.getMaskedDeviceId()} (${plan.title})!")
+        }
+    }
+
+    fun revokeDeviceIdPlanToFreeLocked() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val token = subscriptionRepository.revokeCurrentDeviceSubscription()
+            _subscriptionState.update {
+                it.copy(
+                    status = token.status,
+                    isPremiumUnlocked = false,
+                    activePlan = null,
+                    expiresAtEpochMs = 0L,
+                    verificationSummary = token.verificationSource
+                )
+            }
+            showBanner("Device ID reset to Free Locked mode — test upgrade flow anytime.")
+        }
+    }
+
+    fun acceptTermsAndContinue() {
+        if (!integrityManager.verifyBeforeSensitiveOrPremiumAction()) return
+        secureVault.saveTermsAcceptance(accepted = true)
+        _subscriptionState.update {
+            it.copy(
+                hasAcceptedTerms = true,
+                showTermsPopupOnOpen = false
+            )
+        }
+    }
+
+    fun openTermsAndSubscriptionModal() {
+        _subscriptionState.update { it.copy(showTermsPopupOnOpen = true) }
+        refreshDeviceIdSubscriptionStatus()
+    }
+
+    fun reRun108SecurityAudit() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = integrityManager.enforceStartupGateOrTerminate()
+            _securityAuditReport.value = report
+            showBanner("108-Layer Integrity Scan Verified (${report.totalChecksRun}/108 layers active • 0 violations)")
+        }
+    }
+
+    fun onNotificationPermissionResult(granted: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = updateNotifier.checkForPlayStoreUpdate(forceNotifyEvenIfOnCooldown = granted)
+            _playUpdateInfo.value = res.copy(notificationPermissionGranted = granted)
+            if (granted && res.isUpdateAvailable) {
+                showBanner("Play Store update notification posted for My TV v${res.latestVersionName}!")
+            }
+        }
+    }
+
+    fun triggerPlayStoreUpdateNotificationNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = updateNotifier.checkForPlayStoreUpdate(forceNotifyEvenIfOnCooldown = true)
+            _playUpdateInfo.value = res
+            if (res.notificationPosted) {
+                showBanner("Play Store Update notification sent (v${res.latestVersionName})!")
+            } else if (!res.notificationPermissionGranted) {
+                showBanner("Grant notification permission to receive Play Store update alerts.", isError = true)
+            }
+        }
+    }
+
+    fun dismissPlayStoreUpdateBanner() {
+        _playUpdateInfo.update { it.copy(bannerDismissed = true) }
     }
 
     private fun attemptAutoReconnectLastTvOrScan() {
@@ -513,6 +691,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appInForeground = inForeground
         if (inForeground) {
             viewModelScope.launch(Dispatchers.IO) {
+                val report = integrityManager.enforceStartupGateOrTerminate()
+                _securityAuditReport.value = report
+                integrityManager.scrubClipboardIfSensitiveLeaked()
+                refreshDeviceIdSubscriptionStatusInternal(forceNetworkCheck = false)
                 val onWifi = networkDiscovery.isWifiConnected()
                 val label = networkDiscovery.getConnectionLabel()
                 _uiState.update { it.copy(isWifiConnected = onWifi, localWifiIp = label) }

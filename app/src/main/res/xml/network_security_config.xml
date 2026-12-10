@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Network Security Configuration (Requirements #74, #76, #77)
+    1. Enforces HTTPS-only (cleartextTrafficPermitted="false") across all network calls.
+    2. Trusts only system Certificate Authorities in release builds (blocks user-installed Charles/Fiddler/MITM certs).
+    3. Provides ready-to-enable TLS Certificate Pinning configuration for your production subscription & update domain.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!--
+        PRODUCTION TLS CERTIFICATE PINNING (Requirement #77):
+        Uncomment and replace api.mytv.app with your production backend domain and SHA-256 SPKI pin digests
+        (primary leaf/intermediate cert + backup key pin).
+    -->
+    <!--
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">api.mytv.app</domain>
+        <pin-set expiration="2028-01-01">
+            <pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>
+            <pin digest="SHA-256">YLh1dUR9y6Kja30RrAn7JKnbQG/uEtLMkBgFF2Fuihg=</pin>
+        </pin-set>
+    </domain-config>
+    -->
+</network-security-config>

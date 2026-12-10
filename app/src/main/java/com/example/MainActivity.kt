@@ -1,12 +1,18 @@
 package com.example
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -85,11 +92,16 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.data.model.SurfaceMode
+import com.example.security.IntegrityManager
+import com.example.security.SecureVault
 import com.example.tv.TvLauncherActivity
 import com.example.ui.components.AllCleanProgressDialog
 import com.example.ui.components.FloatingPillBottomNav
 import com.example.ui.components.PillNavTab
+import com.example.ui.components.PlayStoreUpdateBannerCard
 import com.example.ui.components.QuickSettingsBottomSheet
+import com.example.ui.components.SecurityShield108AuditSheet
+import com.example.ui.components.TermsAndSubscriptionModal
 import com.example.ui.i18n.AppStringsCatalog
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.screens.AiAssistantScreen
@@ -103,6 +115,7 @@ import com.example.ui.theme.LocalMyTvColors
 import com.example.ui.theme.MyTvTheme
 import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainViewModel
+import kotlin.system.exitProcess
 
 private const val ROUTE_DASHBOARD = "dashboard"
 private const val ROUTE_DEBLOAT = "debloat"
@@ -115,6 +128,18 @@ private const val ROUTE_AI_ASSISTANT = "ai_assistant"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Requirement #14, #15, #31, #52, #53, #54, #64, #65:
+        // Execute the 108-Layer Startup Security Gate BEFORE UI rendering.
+        // Immediately wipes memory and terminates the process if critical tampering/hooking/cloning is detected.
+        val startupVault = SecureVault(applicationContext)
+        val startupGuard = IntegrityManager(applicationContext, startupVault)
+        startupGuard.applyWindowFlagSecure(this, enabled = true)
+        startupGuard.enforceStartupGateOrTerminate()
+        if (!startupGuard.isIncomingIntentSafe(intent)) {
+            startupGuard.zeroizeAndTerminateHard()
+        }
+
         // REQUIRED: Initialize Firebase App Check BEFORE setContent, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
 
@@ -174,6 +199,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MyTvControllerShell(viewModel: MainViewModel) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_DASHBOARD
@@ -183,10 +209,36 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
     val savedTvs by viewModel.savedTvs.collectAsStateWithLifecycle()
     val snapshots by viewModel.restoreSnapshots.collectAsStateWithLifecycle()
     val pendingTasks by viewModel.pendingRestoreTasks.collectAsStateWithLifecycle()
+    val subscriptionState by viewModel.subscriptionState.collectAsStateWithLifecycle()
+    val securityReport by viewModel.securityAuditReport.collectAsStateWithLifecycle()
+    val playUpdateInfo by viewModel.playUpdateInfo.collectAsStateWithLifecycle()
+
     val extended = LocalMyTvColors.current
     val strings = LocalAppStrings.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var showQuickSettings by rememberSaveable { mutableStateOf(false) }
+    var showSecurityShieldSheet by rememberSaveable { mutableStateOf(false) }
+    var hasRequestedNotifPermission by rememberSaveable { mutableStateOf(false) }
+
+    // Requirement #2 & #93: Android 13+ (API 33+) runtime notification permission launcher
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.onNotificationPermissionResult(granted)
+    }
+
+    // Request POST_NOTIFICATIONS cleanly once the user accepts the Terms & enters the app
+    LaunchedEffect(subscriptionState.hasAcceptedTerms, subscriptionState.showTermsPopupOnOpen) {
+        if (subscriptionState.hasAcceptedTerms &&
+            !subscriptionState.showTermsPopupOnOpen &&
+            !hasRequestedNotifPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !viewModel.updateNotifier.hasNotificationPermission()
+        ) {
+            hasRequestedNotifPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val pillTabs = remember(strings) {
         listOf(
@@ -220,6 +272,46 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
 
     fun launchTvMode() {
         context.startActivity(Intent(context, TvLauncherActivity::class.java))
+    }
+
+    // Requirement #1 & #84–#86: First-Launch / App-Open Terms & No-Login Device ID Subscription Popup
+    TermsAndSubscriptionModal(
+        state = subscriptionState,
+        onRefreshDeviceIdStatus = viewModel::refreshDeviceIdSubscriptionStatus,
+        onSelectPlan = viewModel::selectPlanForUpgrade,
+        onUpgradeOrActivateDeviceId = viewModel::activateDeviceIdPlan,
+        onRevokeToFreeLockedMode = viewModel::revokeDeviceIdPlanToFreeLocked,
+        onAgreeAndContinue = viewModel::acceptTermsAndContinue,
+        onDeclineAndExitApp = {
+            // Requirement #1 & #84: Decline immediately exits/closes the app without saving consent
+            viewModel.secureVault.saveTermsAcceptance(accepted = false)
+            activity?.finishAffinity()
+            Process.killProcess(Process.myPid())
+            exitProcess(0)
+        }
+    )
+
+    // 108-Layer Anti-Tamper Security Shield & Production Checklist Modal
+    if (showSecurityShieldSheet) {
+        SecurityShield108AuditSheet(
+            report = securityReport,
+            subscriptionState = subscriptionState,
+            onDismiss = { showSecurityShieldSheet = false },
+            onReRunAudit = viewModel::reRun108SecurityAudit,
+            onOpenTermsAndSubscriptionModal = {
+                showSecurityShieldSheet = false
+                viewModel.openTermsAndSubscriptionModal()
+            },
+            onTriggerPlayStoreUpdateAlert = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !viewModel.updateNotifier.hasNotificationPermission()
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    viewModel.triggerPlayStoreUpdateNotificationNow()
+                }
+            }
+        )
     }
 
     if (showQuickSettings) {
@@ -351,6 +443,23 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                             },
                             actions = {
                                 FilledTonalButton(
+                                    onClick = { showSecurityShieldSheet = true },
+                                    modifier = Modifier.testTag("topbar_security_shield_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Security,
+                                        contentDescription = "Open 108-Layer Security Shield & Device ID Subscription",
+                                        tint = if (subscriptionState.isPremiumUnlocked) extended.success else extended.glowStart,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (subscriptionState.isPremiumUnlocked) "PRO • 108" else "108",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                FilledTonalButton(
                                     onClick = { navController.navigate(ROUTE_AI_ASSISTANT) },
                                     modifier = Modifier.testTag("topbar_ai_button")
                                 ) {
@@ -398,6 +507,26 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                             modifier = Modifier.fillMaxSize().weight(1f),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            // Play Store In-App Update Prompt & Notification Trigger Banner (Requirement #2 & #93–#100)
+                            Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+                                PlayStoreUpdateBannerCard(
+                                    updateInfo = playUpdateInfo,
+                                    onOpenPlayStore = {
+                                        viewModel.updateNotifier.openPlayStoreListingSafely(context)
+                                    },
+                                    onTriggerPlayUpdateNotification = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !viewModel.updateNotifier.hasNotificationPermission()
+                                        ) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            viewModel.triggerPlayStoreUpdateNotificationNow()
+                                        }
+                                    },
+                                    onDismissBanner = viewModel::dismissPlayStoreUpdateBanner
+                                )
+                            }
+
                             AnimatedVisibility(visible = !uiState.statusBanner.isNullOrBlank()) {
                                 Surface(
                                     color = if (uiState.isStatusError) extended.danger.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
