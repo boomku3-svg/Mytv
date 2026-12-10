@@ -160,6 +160,9 @@ class TvLauncherActivity : ComponentActivity() {
         val tvVault = SecureVault(applicationContext)
         val tvGuard = IntegrityManager(applicationContext, tvVault)
         tvGuard.enforceStartupGateOrTerminate()
+        if (!tvGuard.isIncomingIntentSafe(intent)) {
+            tvGuard.zeroizeAndTerminateHard()
+        }
         enableEdgeToEdge()
         preferencesRepository = PreferencesRepository(applicationContext)
         applyIntentLookExtra(intent)

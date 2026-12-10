@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -118,6 +119,7 @@ import com.example.ui.theme.LocalMyTvColors
 import com.example.ui.theme.MyTvTheme
 import com.example.viewmodel.ConnectionStatus
 import com.example.viewmodel.MainViewModel
+import kotlin.system.exitProcess
 
 private const val ROUTE_DASHBOARD = "dashboard"
 private const val ROUTE_DEBLOAT = "debloat"
@@ -132,10 +134,16 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Run non-fatal diagnostic check cleanly so Play Pre-Launch Report and user devices never crash on launch.
+        // Requirement #14, #15, #31, #52, #53, #54, #64, #65:
+        // Execute the 108-Layer Startup Security Gate BEFORE UI rendering.
+        // Immediately wipes memory and terminates the process if critical tampering/hooking/cloning is detected.
         val startupVault = SecureVault(applicationContext)
         val startupGuard = IntegrityManager(applicationContext, startupVault)
+        startupGuard.applyWindowFlagSecure(this, enabled = true)
         startupGuard.enforceStartupGateOrTerminate()
+        if (!startupGuard.isIncomingIntentSafe(intent)) {
+            startupGuard.zeroizeAndTerminateHard()
+        }
 
         // REQUIRED: Initialize Firebase App Check BEFORE setContent, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
@@ -281,9 +289,11 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
         onRevokeToFreeLockedMode = viewModel::revokeDeviceIdPlanToFreeLocked,
         onAgreeAndContinue = viewModel::acceptTermsAndContinue,
         onDeclineAndExitApp = {
-            // Gracefully close the activity without aggressive process killing
+            // Requirement #1 & #84: Decline immediately exits/closes the app without saving consent
             viewModel.secureVault.saveTermsAcceptance(accepted = false)
             activity?.finishAffinity()
+            Process.killProcess(Process.myPid())
+            exitProcess(0)
         }
     )
 
@@ -320,7 +330,6 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
             onToggleLiveMirrorAuto = viewModel::setLiveMirrorAutoEnabled,
             onConnectSavedTv = { tv -> viewModel.connectToTv(tv.ipAddress, tv.port, tv.friendlyName) },
             onSaveCustomGeminiConfig = viewModel::setCustomGeminiConfig,
-            onOpenPlayComplianceCenter = { showSecurityShieldSheet = true },
             onOpenSetupGuide = { navController.navigate(ROUTE_SETUP_GUIDE) }
         )
     }
@@ -445,13 +454,13 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                 ) {
                                     Icon(
                                         Icons.Filled.Security,
-                                        contentDescription = "Open Play Store Compliance, Privacy & Terms Center",
-                                        tint = extended.success,
+                                        contentDescription = "Open 108-Layer Security Shield & Device ID Subscription",
+                                        tint = if (subscriptionState.isPremiumUnlocked) extended.success else extended.glowStart,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "Safe",
+                                        text = if (subscriptionState.isPremiumUnlocked) "PRO • 108" else "108",
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }

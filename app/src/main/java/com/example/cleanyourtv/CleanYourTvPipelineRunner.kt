@@ -384,14 +384,27 @@ class CleanYourTvPipelineRunner(
         updateStep(11, CleanTvStepStatus.DONE, "Safety timer armed", "Safety timer armed", 79)
 
         // ---------------------------------------------------------------------
-        // Step 12: Preserving the TV's stock home screen for safe reversible switching
+        // Step 12: Turning off the TV's old home screen
         // ---------------------------------------------------------------------
-        updateStep(12, CleanTvStepStatus.RUNNING, "Preserving stock TV home screen in standby...", "Preparing safe reversible Home switch", 83)
+        updateStep(12, CleanTvStepStatus.RUNNING, "Disabling old stock home screen safely...", "Turning off the TV's old home screen", 83)
         val stockPkg = detectedStockLauncher
-        if (!stockPkg.isNullOrBlank()) {
-            onLog("Safe Home Guard", "Preserved stock launcher $stockPkg enabled for instant 1-tap switching.", false, 0)
+        if (draft.activeHomeMode == CleanTvActiveHomeMode.CUSTOM_LAUNCHER &&
+            !stockPkg.isNullOrBlank() &&
+            stockPkg != activeLauncherPkg &&
+            !DebloatCatalog.isCoreOsPackage(stockPkg)
+        ) {
+            val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $stockPkg", timeoutMs = 12_000)
+            onLog("pm disable-user --user 0 $stockPkg", disRes.output.ifBlank { "exit=${disRes.exitCode}" }, !disRes.success, disRes.exitCode)
+            updateStep(
+                12,
+                if (disRes.success) CleanTvStepStatus.DONE else CleanTvStepStatus.AUTO_FIXED,
+                if (disRes.success) "Old home screen ($stockPkg) turned off safely" else "Kept stock home in standby (OEM protected)",
+                "Old home screen turned off",
+                84
+            )
+        } else {
+            updateStep(12, CleanTvStepStatus.DONE, "Kept TV stock home enabled per selected mode", "Stock home preserved", 84)
         }
-        updateStep(12, CleanTvStepStatus.DONE, "Stock TV home preserved safely (100% reversible)", "Stock home preserved", 84)
 
         // ---------------------------------------------------------------------
         // Step 13: Making the new home screen the default
@@ -419,13 +432,22 @@ class CleanYourTvPipelineRunner(
         )
 
         // ---------------------------------------------------------------------
-        // Step 15: Confirming the new home screen cleanly
+        // Step 15: Removing the temporary setup screen (Bug #6 resilient check)
         // ---------------------------------------------------------------------
-        updateStep(15, CleanTvStepStatus.RUNNING, "Confirming Rescue MyTV Home configuration...", "Confirming the new home screen", 97)
+        updateStep(15, CleanTvStepStatus.RUNNING, "Cleaning up temporary curtain overlay...", "Removing the temporary setup screen", 97)
         updateCmd(10, CleanTvCommandStatus.RUNNING)
-        val verifyRes = adbClient.shellWithExitCode("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME", timeoutMs = 8_000)
-        updateCmd(10, CleanTvCommandStatus.SUCCESS, verifyRes.exitCode, verifyRes.output.ifBlank { activeLauncherPkg })
-        updateStep(15, CleanTvStepStatus.DONE, "New home screen confirmed live", "Confirmed new home screen", 98)
+        val curtainRemove = adbClient.runResilientCleanCommand(
+            command = "pm uninstall --user 0 ${CleanTvDraftConfig.CURTAIN_PACKAGE}",
+            requiredPackage = CleanTvDraftConfig.CURTAIN_PACKAGE,
+            nonCritical = true
+        )
+        updateCmd(
+            10,
+            if (curtainRemove.output.contains("Skipped")) CleanTvCommandStatus.FALLBACK_OK else CleanTvCommandStatus.SUCCESS,
+            curtainRemove.exitCode,
+            curtainRemove.output.ifBlank { "Temporary curtain cleaned" }
+        )
+        updateStep(15, CleanTvStepStatus.DONE, "Temporary setup screen cleaned", "Temporary setup screen removed", 98)
 
         // ---------------------------------------------------------------------
         // Step 16: Disarming the safety timer

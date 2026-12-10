@@ -194,34 +194,140 @@ class GitHubLauncherInstaller(
     }
 
     /**
-     * Play-Store-compliant launcher readiness summary.
-     * Never downloads external APKs or remote executable code from GitHub; always verifies
-     * the bundled signed Rescue MyTV Home launcher included inside this app.
+     * Inspects any GitHub repository for prebuilt `.apk` release assets OR Android Gradle project metadata
+     * (`applicationId`, `namespace`, `AndroidManifest.xml` HOME/LEANBACK_LAUNCHER/LAUNCHER intents).
      */
     suspend fun inspectRepository(
         repoUrl: String,
         onLog: (tag: String, msg: String, isError: Boolean, exitCode: Int?) -> Unit
     ): GitHubRepoInspection = withContext(Dispatchers.IO) {
-        val pkgName = context.packageName
-        onLog(
-            "Bundled Home Check",
-            "Verified bundled Rescue MyTV Home ($pkgName) — zero external APK downloads.",
-            false,
-            0
-        )
-        return@withContext GitHubRepoInspection(
-            ownerRepo = "Rescue MyTV (Bundled)",
-            repoUrl = "bundled://rescue-mytv-home",
-            releaseApk = null,
-            isGradleProject = false,
-            gradleFilePath = null,
-            detectedApplicationId = pkgName,
-            manifestPath = "AndroidManifest.xml",
-            hasHomeIntent = true,
-            hasLeanbackLauncherIntent = true,
-            hasLauncherIntent = true,
-            buildCommandHint = "",
-            summary = "Using bundled signed Rescue MyTV Home ($pkgName). Remote APK downloads are disabled for Google Play compliance."
+        val parsed = parseOwnerRepo(repoUrl) ?: ("gathin23" to "cleanyourtv")
+        val (owner, repo) = parsed
+        val ownerRepo = "$owner/$repo"
+        val normalizedUrl = "https://github.com/$ownerRepo"
+
+        var releaseAsset: GitHubApkReleaseAsset? = null
+        runCatching {
+            val relConn = (URL("https://api.github.com/repos/$owner/$repo/releases").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 7000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "MyTV-Launcher-Installer/5.0")
+            }
+            if (relConn.responseCode in 200..299) {
+                val arr = JSONArray(relConn.inputStream.bufferedReader().use { it.readText() })
+                relConn.disconnect()
+                outer@ for (i in 0 until arr.length()) {
+                    val rel = arr.optJSONObject(i) ?: continue
+                    val tag = rel.optString("tag_name", "release")
+                    val assets = rel.optJSONArray("assets") ?: continue
+                    for (j in 0 until assets.length()) {
+                        val a = assets.optJSONObject(j) ?: continue
+                        val name = a.optString("name", "")
+                        val dlUrl = a.optString("browser_download_url", "")
+                        if (name.endsWith(".apk", ignoreCase = true) && dlUrl.isNotBlank()) {
+                            releaseAsset = GitHubApkReleaseAsset(
+                                name = name,
+                                downloadUrl = dlUrl,
+                                sizeBytes = a.optLong("size", 0L),
+                                releaseTag = tag
+                            )
+                            break@outer
+                        }
+                    }
+                }
+            } else {
+                relConn.disconnect()
+            }
+        }
+
+        var isGradle = false
+        var gradlePath: String? = null
+        var detectedAppId: String? = null
+        var manifestPath: String? = null
+        var hasHome = false
+        var hasLeanback = false
+        var hasLauncher = false
+
+        runCatching {
+            val treeConn = (URL("https://api.github.com/repos/$owner/$repo/git/trees/HEAD?recursive=1").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 7000
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "MyTV-Launcher-Installer/5.0")
+            }
+            if (treeConn.responseCode in 200..299) {
+                val json = JSONObject(treeConn.inputStream.bufferedReader().use { it.readText() })
+                treeConn.disconnect()
+                val treeArr = json.optJSONArray("tree")
+                val paths = mutableListOf<String>()
+                if (treeArr != null) {
+                    for (i in 0 until treeArr.length()) {
+                        val item = treeArr.optJSONObject(i) ?: continue
+                        if (item.optString("type") == "blob") {
+                            paths.add(item.optString("path"))
+                        }
+                    }
+                }
+                gradlePath = paths.firstOrNull {
+                    it.equals("app/build.gradle.kts", true) || it.equals("app/build.gradle", true)
+                } ?: paths.firstOrNull {
+                    it.endsWith("/build.gradle.kts", true) || it.endsWith("/build.gradle", true)
+                }
+                manifestPath = paths.firstOrNull {
+                    it.equals("app/src/main/AndroidManifest.xml", true)
+                } ?: paths.firstOrNull {
+                    it.endsWith("AndroidManifest.xml", true) && !it.contains("test", true)
+                }
+                isGradle = gradlePath != null || paths.any { it.contains("settings.gradle", true) }
+
+                if (gradlePath != null) {
+                    val gradleText = fetchRawText(owner, repo, gradlePath!!, listOf("main", "master"))
+                    if (!gradleText.isNullOrBlank()) {
+                        detectedAppId = Regex("""applicationId\s*=?\s*["']([^"']+)["']""").find(gradleText)?.groupValues?.getOrNull(1)
+                            ?: Regex("""namespace\s*=?\s*["']([^"']+)["']""").find(gradleText)?.groupValues?.getOrNull(1)
+                    }
+                }
+                if (manifestPath != null) {
+                    val manifestText = fetchRawText(owner, repo, manifestPath!!, listOf("main", "master"))
+                    if (!manifestText.isNullOrBlank()) {
+                        hasHome = manifestText.contains("android.intent.category.HOME", ignoreCase = true)
+                        hasLeanback = manifestText.contains("android.intent.category.LEANBACK_LAUNCHER", ignoreCase = true)
+                        hasLauncher = manifestText.contains("android.intent.category.LAUNCHER", ignoreCase = true)
+                    }
+                }
+            } else {
+                treeConn.disconnect()
+            }
+        }
+
+        val buildHint = "git clone $normalizedUrl.git && cd $repo && ./gradlew assembleRelease"
+        val summary = when {
+            releaseAsset != null && (hasHome || hasLeanback || manifestPath == null) ->
+                "Found release APK ${releaseAsset!!.name} (${releaseAsset!!.releaseTag}) in $ownerRepo."
+            releaseAsset != null && !hasHome && !hasLeanback ->
+                "Release APK ${releaseAsset!!.name} found, but manifest lacks TV HOME/LEANBACK intent — will safely use Built-In TV Launcher."
+            isGradle ->
+                "Source-only Gradle repo ($ownerRepo${detectedAppId?.let { " • $it" }.orEmpty()}). Pick a built .apk or run Built-In TV Launcher fallback."
+            else ->
+                "Inspected $ownerRepo — no prebuilt TV APK release found; Built-In CleanYourTV fallback ready."
+        }
+        onLog("GitHub Inspect ($ownerRepo)", summary, false, 0)
+        GitHubRepoInspection(
+            ownerRepo = ownerRepo,
+            repoUrl = normalizedUrl,
+            releaseApk = releaseAsset,
+            isGradleProject = isGradle,
+            gradleFilePath = gradlePath,
+            detectedApplicationId = detectedAppId,
+            manifestPath = manifestPath,
+            hasHomeIntent = hasHome,
+            hasLeanbackLauncherIntent = hasLeanback,
+            hasLauncherIntent = hasLauncher,
+            buildCommandHint = buildHint,
+            summary = summary
         )
     }
 
@@ -268,8 +374,129 @@ class GitHubLauncherInstaller(
                 )
             )
         }
-        // Play Store Compliance: Never download remote APKs from external URLs/GitHub.
-        // Always use the bundled signed Rescue MyTV Home launcher included inside this app.
+
+        // Priority 1: Local SAF `.apk` chosen by user
+        if (localApkUri != null) {
+            onProgress("Reading selected local launcher APK...", 0.25f)
+            val tempLocal = File(context.cacheDir, "local_launcher_${System.currentTimeMillis()}.apk")
+            val copied = runCatching {
+                context.contentResolver.openInputStream(localApkUri)?.use { input ->
+                    FileOutputStream(tempLocal).use { out -> input.copyTo(out) }
+                } ?: throw IllegalStateException("Could not open selected APK URI")
+            }
+            if (copied.isSuccess && tempLocal.exists() && tempLocal.length() > 10_000L) {
+                val verified = verifyApkFile(tempLocal)
+                if (verified != null && verified.first !in NON_TV_PHONE_CONTROLLER_PACKAGES) {
+                    onLog(
+                        "Local APK Verified",
+                        "Selected local APK: ${verified.third ?: verified.first} (${verified.first} v${verified.second ?: "?"})",
+                        false,
+                        0
+                    )
+                    return@withContext Result.success(
+                        AcquiredLauncherApk(
+                            sourceKind = LauncherApkSourceKind.LOCAL_APK,
+                            apkFile = tempLocal,
+                            packageName = verified.first,
+                            displayLabel = verified.third ?: verified.first,
+                            versionName = verified.second,
+                            isTemporaryCacheFile = true
+                        )
+                    )
+                } else {
+                    val pkgName = verified?.first ?: "invalid archive"
+                    tempLocal.delete()
+                    onLog(
+                        "Auto-Fix Local APK Guard",
+                        "Skipped local APK ($pkgName) — not a valid TV Home launcher APK.",
+                        false,
+                        null
+                    )
+                }
+            } else {
+                tempLocal.delete()
+                onLog("Local APK Error", copied.exceptionOrNull()?.message ?: "Could not copy local APK", true, -1)
+            }
+        }
+
+        // Priority 2: GitHub Release `.apk` asset (skipping phone-only controller APKs)
+        val releaseApk = inspection?.releaseApk
+        val repoLooksPhoneOnly = inspection != null &&
+            inspection.manifestPath != null &&
+            !inspection.hasHomeIntent &&
+            !inspection.hasLeanbackLauncherIntent
+        if (releaseApk != null && !repoLooksPhoneOnly) {
+            onProgress("Downloading ${releaseApk.name} from GitHub Releases...", 0.45f)
+            val downloaded = File(context.cacheDir, "gh_release_${System.currentTimeMillis()}.apk")
+            val dlOk = runCatching {
+                val conn = (URL(releaseApk.downloadUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 45_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "MyTV-Launcher-Installer/5.0")
+                }
+                if (conn.responseCode !in 200..299) {
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    throw IllegalStateException("GitHub download HTTP $code")
+                }
+                conn.inputStream.use { input ->
+                    FileOutputStream(downloaded).use { out -> input.copyTo(out) }
+                }
+                conn.disconnect()
+            }
+            if (dlOk.isSuccess && downloaded.exists() && downloaded.length() > 10_000L) {
+                val verified = verifyApkFile(downloaded)
+                if (verified != null && verified.first !in NON_TV_PHONE_CONTROLLER_PACKAGES) {
+                    onLog(
+                        "GitHub Release APK Verified",
+                        "Downloaded ${releaseApk.name} (${verified.first} v${verified.second ?: releaseApk.releaseTag})",
+                        false,
+                        0
+                    )
+                    return@withContext Result.success(
+                        AcquiredLauncherApk(
+                            sourceKind = LauncherApkSourceKind.GITHUB_RELEASE_APK,
+                            apkFile = downloaded,
+                            packageName = verified.first,
+                            displayLabel = verified.third ?: releaseApk.name.removeSuffix(".apk"),
+                            versionName = verified.second ?: releaseApk.releaseTag,
+                            isTemporaryCacheFile = true
+                        )
+                    )
+                } else {
+                    val badPkg = verified?.first ?: "corrupt APK"
+                    downloaded.delete()
+                    onLog(
+                        "Auto-Fix Phone Controller Guard",
+                        "Skipped GitHub release APK ($badPkg) — it is a phone controller, not a TV Home launcher. Using Built-In TV Launcher.",
+                        false,
+                        null
+                    )
+                }
+            } else {
+                downloaded.delete()
+                onLog(
+                    "Auto-Fix GitHub Download",
+                    "Download failed (${dlOk.exceptionOrNull()?.message ?: "network error"}) — falling back to Built-In TV Launcher.",
+                    false,
+                    null
+                )
+            }
+        } else if (releaseApk != null && repoLooksPhoneOnly) {
+            onLog(
+                "Auto-Fix Manifest Guard",
+                "Repo manifest (${inspection?.ownerRepo}) lacks TV HOME/LEANBACK intent — skipping phone APK and using Built-In TV Launcher.",
+                false,
+                null
+            )
+        }
+
+        // Priority 3: Built-in TV Launcher fallback
+        if (!allowBuiltinFallback) {
+            return@withContext Result.failure(IllegalStateException("No compatible external TV launcher APK found and built-in fallback disabled."))
+        }
+        onProgress("Preparing Built-In TV Launcher fallback APK...", 0.70f)
         val selfApk = File(context.applicationInfo.sourceDir)
         if (!selfApk.exists() || selfApk.length() < 10_000L) {
             return@withContext Result.failure(IllegalStateException("Built-in TV launcher package not found (${selfApk.absolutePath})."))
@@ -282,8 +509,8 @@ class GitHubLauncherInstaller(
             .orEmpty()
         val splitInfo = if (splitFiles.isNotEmpty()) " (+${splitFiles.size} splits)" else " (${selfApk.length() / 1024} KB)"
         onLog(
-            "Launcher Source",
-            "Verified Built-In Rescue MyTV Home (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
+            "Auto-Fix Launcher Source",
+            "Using Built-In TV Launcher (${verifiedSelf.first} v${verifiedSelf.second ?: "?"}$splitInfo)",
             false,
             0
         )
@@ -292,7 +519,7 @@ class GitHubLauncherInstaller(
                 sourceKind = LauncherApkSourceKind.BUILTIN_TV_LAUNCHER,
                 apkFile = selfApk,
                 packageName = verifiedSelf.first,
-                displayLabel = "Rescue MyTV Home",
+                displayLabel = "CleanYourTV / Rescue MyTV Home",
                 versionName = verifiedSelf.second,
                 isTemporaryCacheFile = false,
                 splitApkFiles = splitFiles
@@ -839,20 +1066,29 @@ class GitHubLauncherInstaller(
                 if (verifiedForeground) 0 else 1
             )
 
-            // 7. Preserve OEM stock launchers safely for Play Store compliance — assign HOME role without disabling system apps
+            // 7. ONLY AFTER foreground verification succeeds, optionally disable competing stock launcher safely!
             val detectedStock = priorHomeLauncher
-            if (verifiedForeground && resolvedHome != null) {
-                applyAuthoritativeHomeRole(targetPkg, resolvedHome, onLog)
-                if (!detectedStock.isNullOrBlank()) {
+            var disabledStock: String? = null
+            if (disableStockAfterVerify && verifiedForeground) {
+                for (competingPkg in competingHomeLaunchers) {
+                    if (DebloatCatalog.isCoreOsPackage(competingPkg)) continue
+                    val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $competingPkg")
                     onLog(
-                        "Safe Home Preservation",
-                        "Preserved stock launcher ($detectedStock) enabled so you can switch back anytime.",
-                        false,
-                        0
+                        "pm disable-user --user 0 $competingPkg",
+                        disRes.output.ifBlank { "exit=${disRes.exitCode}" },
+                        !disRes.success,
+                        disRes.exitCode
                     )
+                    if (disRes.success && disabledStock == null) {
+                        disabledStock = competingPkg
+                    }
                 }
+                if (resolvedHome != null) {
+                    applyAuthoritativeHomeRole(targetPkg, resolvedHome, onLog)
+                }
+            } else if (verifiedForeground && resolvedHome != null) {
+                applyAuthoritativeHomeRole(targetPkg, resolvedHome, onLog)
             }
-            val disabledStock: String? = null
 
             onProgress(
                 if (verifiedForeground) "${acquired.displayLabel} is live on your TV!" else "Installed $targetPkg (foreground check failed)",

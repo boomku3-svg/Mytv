@@ -28,11 +28,9 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -185,7 +183,6 @@ fun QuickSettingsBottomSheet(
     onToggleLiveMirrorAuto: (Boolean) -> Unit,
     onConnectSavedTv: (SavedTvEntity) -> Unit,
     onSaveCustomGeminiConfig: (apiKey: String, endpoint: String) -> Unit = { _, _ -> },
-    onOpenPlayComplianceCenter: () -> Unit = {},
     onOpenSetupGuide: () -> Unit
 ) {
     val context = LocalContext.current
@@ -385,18 +382,6 @@ fun QuickSettingsBottomSheet(
                 }
             }
 
-            FilledTonalButton(
-                onClick = {
-                    onDismiss()
-                    onOpenPlayComplianceCenter()
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_play_compliance_button")
-            ) {
-                Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Privacy Policy, Terms & Play Checklist", fontWeight = FontWeight.Bold)
-            }
-
             OutlinedButton(
                 onClick = {
                     onDismiss()
@@ -410,7 +395,7 @@ fun QuickSettingsBottomSheet(
             }
 
             Text(
-                text = "Rescue MyTV • 100% Free Launch Edition • Local Wi-Fi & Play Store Ready",
+                text = "My TV v4.0 • 29 Launchers • 55 Themes • Local Storage & AI Ready",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally)

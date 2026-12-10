@@ -76,44 +76,44 @@ class TvProStudioEngine(
     companion object {
         val CURATED_FOSS_TV_APPS = listOf(
             FossTvAppEntry(
-                id = "vlc_tv",
-                name = "VLC for Android",
-                packageName = "org.videolan.vlc",
-                category = "Media Player",
-                description = "Plays local videos, MKV, HEVC, SMB/NAS network shares, and USB drives with subtitle support.",
-                directApkUrl = "https://play.google.com/store/apps/details?id=org.videolan.vlc"
+                id = "smarttube_foss",
+                name = "SmartTube Next (Ad-Free TV Video)",
+                packageName = "com.teamsmart.videomanager.tv",
+                category = "Open-Source Video",
+                description = "Lightweight ad-free 4K60 HDR YouTube client designed for Android TV remotes with SponsorBlock.",
+                directApkUrl = "https://github.com/yuliskov/SmartTube/releases/latest/download/smarttube_stable.apk"
             ),
             FossTvAppEntry(
-                id = "kodi_tv",
-                name = "Kodi",
-                packageName = "org.xbmc.kodi",
-                category = "Home Theater",
-                description = "Open-source home media hub for local libraries, personal NAS collections, and music playback.",
-                directApkUrl = "https://play.google.com/store/apps/details?id=org.xbmc.kodi"
+                id = "vlc_tv",
+                name = "VLC for Android TV",
+                packageName = "org.videolan.vlc",
+                category = "Media Player",
+                description = "Plays local MKV, HEVC, SMB/NAS network shares, and USB drives with subtitle support.",
+                directApkUrl = "https://f-droid.org/repo/org.videolan.vlc_13050708.apk"
             ),
             FossTvAppEntry(
                 id = "localsend_tv",
-                name = "LocalSend",
+                name = "LocalSend (Cross-Platform File Share)",
                 packageName = "org.localsend.localsend_app",
                 category = "File Transfer",
-                description = "Local Wi-Fi photo, video, and document transfer between phones, laptops, and Android TV.",
-                directApkUrl = "https://play.google.com/store/apps/details?id=org.localsend.localsend_app"
-            ),
-            FossTvAppEntry(
-                id = "send_files_tv",
-                name = "Send Files to TV",
-                packageName = "com.yablio.sendfilestotv",
-                category = "File Utility",
-                description = "Fast local-network transfer utility for sending photos and documents directly to your TV.",
-                directApkUrl = "https://play.google.com/store/apps/details?id=com.yablio.sendfilestotv"
+                description = "Open-source AirDrop alternative to send files between Phone, PC, Mac, and Android TV over Wi-Fi.",
+                directApkUrl = "https://github.com/localsend/localsend/releases/latest/download/LocalSend-1.15.4-android-arm64v8a.apk"
             ),
             FossTvAppEntry(
                 id = "aerial_views",
-                name = "Aerial Views Screensaver",
+                name = "Aerial Views (4K Apple TV Screensaver)",
                 packageName = "com.neilturner.aerialviews",
                 category = "Screensaver",
-                description = "4K HDR ambient aerial video screensaver built for Android TV and Google TV.",
-                directApkUrl = "https://play.google.com/store/apps/details?id=com.neilturner.aerialviews"
+                description = "4K Dolby Vision & HDR10 Apple TV ambient aerial screensaver videos for Android TV.",
+                directApkUrl = "https://github.com/theothernt/AerialViews/releases/latest/download/AerialViews.apk"
+            ),
+            FossTvAppEntry(
+                id = "kodi_tv",
+                name = "Kodi Home Theater",
+                packageName = "org.xbmc.kodi",
+                category = "Home Theater",
+                description = "Open-source home media hub for local libraries, personal NAS collections, and music playback.",
+                directApkUrl = "https://mirrors.kodi.tv/releases/android/arm64-v8a/kodi-21.1-Omega-arm64-v8a.apk"
             )
         )
     }
@@ -579,50 +579,52 @@ class TvProStudioEngine(
     }
 
     // =========================================================================
-    // 7. OFFICIAL GOOGLE PLAY STORE TV OPENER, SCREEN RECORDER & PRO APP OPS
+    // 7. DIRECT URL APK SIDELOADER, SCREEN RECORDER & PRO APP OPS
     // =========================================================================
 
-    /**
-     * Play-Store-compliant replacement for direct APK downloading:
-     * Never downloads or sideloads external APK binaries. Instead, resolves a valid
-     * package ID (from a Play Store URL or package name) and opens its official
-     * Google Play Store listing on the connected TV (or phone Play Store fallback).
-     */
     suspend fun sideloadApkFromDirectUrl(
         apkUrl: String,
         onProgress: (String, Float) -> Unit,
         onLog: (String, String, Boolean) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = apkUrl.trim()
-            val pkgId = when {
-                raw.contains("id=") -> Uri.parse(raw).getQueryParameter("id").orEmpty().trim()
-                raw.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")) -> raw
-                else -> ""
+            val cleanUrl = apkUrl.trim()
+            require(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) {
+                "Enter a valid http:// or https:// APK link"
             }
-            require(pkgId.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$"))) {
-                "Enter a valid Google Play Store URL or Android package ID (e.g. org.videolan.vlc)"
+            onProgress("Downloading APK from URL...", 0.15f)
+            val conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 45_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "MyTV-Pro-Sideloader/4.0")
             }
-            onProgress("Opening official Google Play Store page for $pkgId...", 0.5f)
-            if (adbClient.isConnected) {
-                val res = adbClient.shell(
-                    "am start -a android.intent.action.VIEW -d \"market://details?id=$pkgId\""
-                )
-                onProgress("Opened on TV Play Store", 1.0f)
-                onLog("Google Play Store (TV)", "Opened listing for $pkgId (${res.output.ifBlank { "OK" }})", !res.success)
-                res.success
-            } else {
-                val playIntent = android.content.Intent(
-                    android.content.Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=$pkgId")
-                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(playIntent)
-                onProgress("Opened Google Play Store", 1.0f)
-                onLog("Google Play Store", "Opened official listing for $pkgId", false)
-                true
-            }
+            val code = conn.responseCode
+            require(code in 200..299) { "HTTP $code downloading APK" }
+            val bytes = conn.inputStream.use { it.readBytes() }
+            conn.disconnect()
+            require(bytes.size > 10_000) { "Downloaded file is too small to be a valid APK (${bytes.size} bytes)" }
+
+            onProgress("Uploading ${formatFileSize(bytes.size.toLong())} to Android TV...", 0.52f)
+            val remoteTemp = "/data/local/tmp/mytv_url_sideload.apk"
+            adbClient.shell("rm -f $remoteTemp")
+            adbClient.pushBytes(bytes, remoteTemp) { pct ->
+                onProgress("Uploading APK (${(pct * 100).toInt()}%)...", 0.52f + pct * 0.28f)
+            }.getOrThrow()
+
+            onProgress("Installing APK on Android TV...", 0.85f)
+            val res = adbClient.shell("pm install -r -d $remoteTemp")
+            adbClient.shell("rm -f $remoteTemp")
+            val ok = res.success && res.output.contains("Success", ignoreCase = true)
+            onProgress(if (ok) "APK Installed on TV!" else "Install failed", 1.0f)
+            onLog(
+                "Direct URL Sideload",
+                if (ok) "Installed ${formatFileSize(bytes.size.toLong())} APK from $cleanUrl" else res.output.ifBlank { res.errorMessage ?: "pm install failed" },
+                !ok
+            )
+            ok
         }.getOrElse { e ->
-            onLog("Google Play Store Link", e.message ?: "Could not open Play Store listing", true)
+            onLog("Direct URL Sideload", e.message ?: "Download or install failed", true)
             false
         }
     }

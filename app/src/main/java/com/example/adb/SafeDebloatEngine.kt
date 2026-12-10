@@ -177,16 +177,15 @@ class SafeDebloatEngine(
 
         safeTargets.forEachIndexed { index, rule ->
             val progress = 0.15f + (0.80f * (index.toFloat() / total.toFloat()))
-            onProgress("Optimizing ${rule.displayName} (${index + 1}/$total)...", progress)
-            adbClient.shell("am force-stop ${rule.packageName}")
-            val cmd = "cmd appops set ${rule.packageName} RUN_IN_BACKGROUND ignore"
+            onProgress("Disabling ${rule.displayName} (${index + 1}/$total)...", progress)
+            val cmd = "pm disable-user --user 0 ${rule.packageName}"
             val res = adbClient.shell(cmd)
             if (res.success) {
                 disabledCount++
-                onLog("Safe Background Optimize (${rule.packageName})", "Restricted background wakeups cleanly (100% reversible)", false)
+                onLog(cmd, res.output.ifBlank { "Disabled cleanly" }, false)
             } else {
                 failed.add(rule.packageName)
-                onLog("Safe Background Optimize (${rule.packageName})", res.output.ifBlank { res.errorMessage ?: "Not installed on this TV" }, true)
+                onLog(cmd, res.output.ifBlank { res.errorMessage ?: "Not installed on this TV" }, true)
             }
         }
 
@@ -438,11 +437,12 @@ class SafeDebloatEngine(
         val enabledSet = parsePackageList(adbClient.shellWithExitCode("pm list packages -e").output)
         val detectedStock = DebloatCatalog.STOCK_LAUNCHER_PACKAGES.firstOrNull { it in enabledSet }
 
-        if (verified) {
+        if (disableStockAfterVerify && verified && detectedStock != null && !DebloatCatalog.isCoreOsPackage(detectedStock)) {
+            val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $detectedStock")
+            onLog("pm disable-user --user 0 $detectedStock [exit=${disRes.exitCode}]", disRes.output.ifBlank { "Stock launcher paused" }, !disRes.success)
             adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
-            if (detectedStock != null) {
-                onLog("Safe Home Guard", "Preserved stock launcher ($detectedStock) enabled for 1-tap switching.", false)
-            }
+        } else if (verified) {
+            adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
         }
 
         onProgress(if (verified) "My TV Launcher is LIVE!" else "Installed — verify on TV", 1f)

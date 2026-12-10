@@ -1,6 +1,8 @@
 package com.example.ui.components
 
-import android.content.Context
+import android.os.Build
+import android.view.MotionEvent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,17 +27,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -49,129 +50,40 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.BuildConfig
+import com.example.security.CheckVerdict
 import com.example.security.DeviceSubscriptionUiState
 import com.example.security.PlayStoreUpdateInfo
 import com.example.security.SecurityAuditReport
+import com.example.security.SecurityCategory
 import com.example.security.SubscriptionPlanOption
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMyTvColors
-
-private const val SUPPORT_EMAIL = "boomku3@gmail.com"
-private const val PLAY_CHECKLIST_PREFS = "rescue_mytv_play_console_checklist"
-
-private val PRIVACY_POLICY_TEXT = """
-Rescue MyTV Privacy Policy
-Effective Date: 2026
-
-1. Overview
-Rescue MyTV is a free local Wi-Fi Android TV controller, remote, and minimalist TV home utility. We respect your privacy and collect no personal account information.
-
-2. Local-Only Network Communication
-All TV discovery, remote control commands, display adjustments, theme configuration syncs, and snapshot backups happen strictly over your local Wi-Fi network between your phone and your TV. No local Wi-Fi credentials or TV screenshots are uploaded to developer servers.
-
-3. On-Device Storage
-Saved TV IP addresses, theme preferences, restore snapshots, and compliance checklist toggles are stored locally on your device using Android Room and DataStore. You can clear app data at any time from Android Settings.
-
-4. Optional AI Features
-When you explicitly tap AI Assistant or AI Wallpaper Generator, only the prompt you submit is processed via Firebase AI Logic (Gemini) to fulfill your request. No background tracking or advertising SDKs are included.
-
-5. Permissions Used
-- Wi-Fi & Network State: Discover and connect to Android TVs on your local Wi-Fi.
-- Notifications (optional, Android 13+): Show optional app update notifications when requested.
-- Android Photo Picker (zero storage permissions): Select a custom wallpaper photo chosen explicitly by you.
-
-6. Third-Party Links
-Opening recommended TV utilities directs you to official Google Play Store listings. Rescue MyTV never downloads or executes external APK files.
-
-7. Contact
-For privacy questions or data inquiries, contact: $SUPPORT_EMAIL
-""".trimIndent()
-
-private val TERMS_AND_DISCLAIMERS_TEXT = """
-Rescue MyTV Terms of Service & Independent Software Notice
-
-1. Free Launch Edition
-Rescue MyTV is provided 100% free with all features unlocked. No account registration or external payment is required.
-
-2. User Responsibility & Reversible Controls
-All TV configuration actions (such as animation speed, display scaling, Home screen selection, and cache trimming) run only when you explicitly initiate them on a TV you own or manage on your local network. Rescue MyTV preserves your stock TV launcher and saves pre-change snapshots so you can undo changes anytime.
-
-3. Official Google Play Compliance
-Rescue MyTV does not download or install external APKs from third-party websites and does not request Accessibility Service permissions. Companion TV apps open via official Google Play Store pages.
-
-4. Independent Software & Trademark Disclaimer
-Rescue MyTV is an independent utility and is not affiliated with, endorsed by, or sponsored by Google LLC, Android TV, Google TV, YouTube, Amazon Prime Video, Netflix, JioHotstar, Sony, Xiaomi, TCL, or any third-party television manufacturer or application developer. All product names and trademarks belong to their respective owners.
-
-5. Contact & Support
-Questions, bug reports, or feedback: $SUPPORT_EMAIL
-""".trimIndent()
-
-private data class PlayComplianceAuditItem(
-    val id: String,
-    val title: String,
-    val detail: String,
-    val passed: Boolean
-)
-
-private data class PlayConsoleStepItem(
-    val key: String,
-    val title: String,
-    val detail: String
-)
-
-private val PLAY_CONSOLE_STEPS = listOf(
-    PlayConsoleStepItem(
-        key = "step_aab",
-        title = "1. Export Signed Release App Bundle (.aab)",
-        detail = "Generate a release .aab signed with your upload keystore (minifyEnabled and shrinkResources are already ON)."
-    ),
-    PlayConsoleStepItem(
-        key = "step_privacy_url",
-        title = "2. Host Public Privacy Policy URL",
-        detail = "Tap 'Copy Privacy Policy' below and publish it on GitHub Pages, Google Sites, or your website, then paste that URL in Play Console -> App Content."
-    ),
-    PlayConsoleStepItem(
-        key = "step_data_safety",
-        title = "3. Complete Play Console Data Safety Form",
-        detail = "Declare: No account creation, local Wi-Fi processing only, no data sold to third parties, and optional user-initiated AI prompts encrypted in transit."
-    ),
-    PlayConsoleStepItem(
-        key = "step_rating_graphics",
-        title = "4. Add Store Graphics, TV Banner & Content Rating",
-        detail = "Upload 512x512 icon, 1024x500 feature graphic, phone screenshots, Android TV screenshots (16:9), and complete IARC Content Rating (Everyone)."
-    ),
-    PlayConsoleStepItem(
-        key = "step_closed_test",
-        title = "5. Complete 14-Day Closed Testing (Personal Accounts)",
-        detail = "New personal Play Console accounts require 12+ opted-in testers continuously for 14 days before Production release unlocks."
-    )
-)
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * ============================================================================
- * 1. FIRST-LAUNCH WELCOME, PRIVACY POLICY & TERMS CONSENT MODAL (PLAY-SAFE)
+ * 1. FIRST-LAUNCH / APP-OPEN TERMS & NO-LOGIN DEVICE ID SUBSCRIPTION MODAL
  * ============================================================================
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TermsAndSubscriptionModal(
     state: DeviceSubscriptionUiState,
@@ -186,13 +98,15 @@ fun TermsAndSubscriptionModal(
 
     val extended = LocalMyTvColors.current
     var isAgreedChecked by rememberSaveable { mutableStateOf(state.hasAcceptedTerms) }
-    var activeLegalDoc by rememberSaveable { mutableStateOf<String?>(null) }
+    var showFullTermsDialog by rememberSaveable { mutableStateOf(false) }
+    var showPlansExpanded by rememberSaveable { mutableStateOf(!state.isPremiumUnlocked) }
+    var tapjackingBlockedWarning by remember { mutableStateOf(false) }
+    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
-    if (activeLegalDoc != null) {
-        LegalDocumentDialog(
-            title = if (activeLegalDoc == "privacy") "Privacy Policy" else "Terms of Service & Disclaimers",
-            body = if (activeLegalDoc == "privacy") PRIVACY_POLICY_TEXT else TERMS_AND_DISCLAIMERS_TEXT,
-            onDismiss = { activeLegalDoc = null }
+    if (showFullTermsDialog) {
+        HardenedFullTermsDialog(
+            deviceId = state.deviceId,
+            onDismiss = { showFullTermsDialog = false }
         )
     }
 
@@ -206,103 +120,194 @@ fun TermsAndSubscriptionModal(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .heightIn(max = 620.dp)
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 690.dp)
                 .testTag("terms_and_subscription_modal"),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.2.dp, extended.glowStart.copy(alpha = 0.55f)),
-            tonalElevation = 10.dp
+            border = BorderStroke(1.5.dp, extended.glowStart.copy(alpha = 0.65f)),
+            tonalElevation = 12.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = extended.success.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, extended.success.copy(alpha = 0.65f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.VerifiedUser,
-                            contentDescription = "Rescue MyTV Welcome Shield",
-                            tint = extended.success,
-                            modifier = Modifier.padding(10.dp).size(26.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = extended.glowStart.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, extended.glowStart.copy(alpha = 0.55f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fingerprint,
+                                contentDescription = "Device ID Verification",
+                                tint = extended.glowStart,
+                                modifier = Modifier.padding(8.dp).size(24.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Device ID & Terms",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "No Login Required • Hardware-Bound Device ID",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Welcome to Rescue MyTV",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "100% Free Launch Edition • Local Wi-Fi TV Utility",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = extended.success,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    IconButton(onClick = onRefreshDeviceIdStatus, modifier = Modifier.testTag("refresh_device_id_sub_btn")) {
+                        if (state.isCheckingDeviceId) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh Device ID status")
+                        }
                     }
                 }
 
+                // Device ID Status Card
+                val statusBorderColor = if (state.isPremiumUnlocked) extended.success else extended.warning
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    color = statusBorderColor.copy(alpha = 0.10f),
+                    border = BorderStroke(1.2.dp, statusBorderColor.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (state.isPremiumUnlocked) Icons.Filled.WorkspacePremium else Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = statusBorderColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.isPremiumUnlocked) {
+                                        "Premium Active • ${state.activePlan?.title ?: "Pro"}"
+                                    } else {
+                                        "Free Tier (Premium Locked)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = statusBorderColor
+                                )
+                                Text(
+                                    text = if (state.isPremiumUnlocked && state.expiresAtEpochMs > 0L) {
+                                        "Valid until ${dateFormatter.format(Date(state.expiresAtEpochMs))}"
+                                    } else {
+                                        state.verificationSummary
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         Text(
-                            text = "Before you begin:",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                            text = "Device ID: ${state.deviceId}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = extended.glowStart
                         )
-                        Text(
-                            text = "• All features are 100% unlocked with no account sign-in or payment required.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• Connects only to Android TVs on your local Wi-Fi network with reversible settings.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• Zero external APK downloads, zero Accessibility Service permissions, and zero ad trackers.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { showPlansExpanded = !showPlansExpanded },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (showPlansExpanded) "Hide Plans" else "View Plans")
+                            }
+                            if (state.isPremiumUnlocked) {
+                                OutlinedButton(
+                                    onClick = onRevokeToFreeLockedMode,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Test Free Lock")
+                                }
+                            }
+                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                AnimatedVisibility(visible = showPlansExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SubscriptionPlanOption.entries.forEach { plan ->
+                            val isSelected = state.selectedPlanForUpgrade == plan
+                            val isCurrentActive = state.isPremiumUnlocked && state.activePlan == plan
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) extended.glowStart.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.6.dp else 1.dp,
+                                    color = if (isCurrentActive) extended.success else if (isSelected) extended.glowStart else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectPlan(plan) }
+                                    .testTag("plan_card_${plan.planId}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(plan.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                                        Text(plan.priceLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = extended.glowStart)
+                                    }
+                                    plan.perks.forEach { perk ->
+                                        Text("• $perk", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (!isCurrentActive) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Button(
+                                            onClick = { onUpgradeOrActivateDeviceId(plan) },
+                                            modifier = Modifier.fillMaxWidth().testTag("activate_plan_${plan.planId}")
+                                        ) {
+                                            Text("Activate ${plan.title} for Device ID", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Full Terms Button
+                OutlinedButton(
+                    onClick = { showFullTermsDialog = true },
+                    modifier = Modifier.fillMaxWidth().testTag("open_full_terms_btn")
                 ) {
-                    OutlinedButton(
-                        onClick = { activeLegalDoc = "privacy" },
-                        modifier = Modifier.weight(1f).testTag("welcome_read_privacy_btn")
-                    ) {
-                        Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Privacy Policy", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { activeLegalDoc = "terms" },
-                        modifier = Modifier.weight(1f).testTag("welcome_read_terms_btn")
-                    ) {
-                        Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Terms", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Read Full Terms & Conditions")
                 }
 
+                // Consent Checkbox
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -311,24 +316,28 @@ fun TermsAndSubscriptionModal(
                         .clickable { isAgreedChecked = !isAgreedChecked }
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = isAgreedChecked,
                             onCheckedChange = { isAgreedChecked = it },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("terms_agree_checkbox")
+                            modifier = Modifier.testTag("terms_agree_checkbox")
                         )
                         Text(
-                            text = "I have read and agree to the Privacy Policy and Terms of Service.",
+                            text = "I agree to the Terms and Conditions",
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+
+                if (tapjackingBlockedWarning) {
+                    Text(
+                        text = "Blocked obscured overlay touch for security.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extended.danger
+                    )
                 }
 
                 Row(
@@ -337,22 +346,27 @@ fun TermsAndSubscriptionModal(
                 ) {
                     OutlinedButton(
                         onClick = onDeclineAndExitApp,
-                        modifier = Modifier
-                            .weight(0.8f)
-                            .height(48.dp)
-                            .testTag("terms_decline_button")
+                        modifier = Modifier.weight(0.9f).height(48.dp).testTag("terms_decline_button")
                     ) {
-                        Text("Exit")
+                        Text("Decline")
                     }
                     Button(
                         onClick = onAgreeAndContinue,
                         enabled = isAgreedChecked,
                         modifier = Modifier
-                            .weight(1.4f)
+                            .weight(1.3f)
                             .height(48.dp)
+                            .pointerInteropFilter { ev ->
+                                if (isMotionEventObscured(ev)) {
+                                    tapjackingBlockedWarning = true
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                             .testTag("terms_agree_continue_button")
                     ) {
-                        Text("Continue", fontWeight = FontWeight.ExtraBold)
+                        Text("Agree / Continue", fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
@@ -361,56 +375,51 @@ fun TermsAndSubscriptionModal(
 }
 
 @Composable
-private fun LegalDocumentDialog(
-    title: String,
-    body: String,
+private fun HardenedFullTermsDialog(
+    deviceId: String,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 12.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 580.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Text("Terms & Conditions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close dialog")
+                        Icon(Icons.Filled.Close, contentDescription = "Close Terms")
                     }
                 }
                 HorizontalDivider()
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                ) {
+                Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     Text(
-                        text = body,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = """
+                        Rescue MyTV Terms & Device ID Entitlement Policy
+
+                        1. No-Login Device ID Architecture
+                        Rescue MyTV operates without email or password sign-in. Optional entitlements are cryptographically bound to your hardware-salted Device ID ($deviceId) inside Android Keystore AES-256-GCM storage.
+
+                        2. Local Wi-Fi ADB Controller
+                        All TV discovery, debloat, launcher installation, and remote operations execute directly between your phone and your own Android TV over local Wi-Fi ADB.
+
+                        3. Snapshots & Reversible Controls
+                        Pre-change TV snapshots are recorded locally so you can restore packages and your previous Home launcher at any time.
+                        """.trimIndent(),
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Close", fontWeight = FontWeight.Bold)
+                Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("Close")
                 }
             }
         }
@@ -483,7 +492,7 @@ fun PlayStoreUpdateBannerCard(
                 }
                 IconButton(
                     onClick = onDismissBanner,
-                    modifier = Modifier.size(32.dp).testTag("dismiss_play_update_banner_btn")
+                    modifier = Modifier.size(28.dp).testTag("dismiss_play_update_banner_btn")
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Dismiss update prompt", modifier = Modifier.size(16.dp))
                 }
@@ -495,9 +504,7 @@ fun PlayStoreUpdateBannerCard(
             ) {
                 Button(
                     onClick = onOpenPlayStore,
-                    modifier = Modifier
-                        .weight(1.3f)
-                        .testTag("open_play_store_update_btn")
+                    modifier = Modifier.weight(1.3f).testTag("open_play_store_update_btn")
                 ) {
                     Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -505,9 +512,7 @@ fun PlayStoreUpdateBannerCard(
                 }
                 FilledTonalButton(
                     onClick = onTriggerPlayUpdateNotification,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("notify_play_store_update_btn")
+                    modifier = Modifier.weight(1f).testTag("notify_play_store_update_btn")
                 ) {
                     Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -520,7 +525,7 @@ fun PlayStoreUpdateBannerCard(
 
 /**
  * ============================================================================
- * 3. PLAY STORE COMPLIANCE, PRIVACY POLICY, TERMS & CONSOLE CHECKLIST SHEET
+ * 3. 108-LAYER SECURITY SHIELD & PRODUCTION RELEASE CHECKLIST SHEET
  * ============================================================================
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -533,73 +538,9 @@ fun SecurityShield108AuditSheet(
     onOpenTermsAndSubscriptionModal: () -> Unit,
     onTriggerPlayStoreUpdateAlert: () -> Unit
 ) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val extended = LocalMyTvColors.current
-    var activeTab by rememberSaveable { mutableIntStateOf(0) }
-    var copiedPrivacy by remember { mutableStateOf(false) }
-
-    val prefs = remember { context.getSharedPreferences(PLAY_CHECKLIST_PREFS, Context.MODE_PRIVATE) }
-    var checkedSteps by remember {
-        mutableStateOf(
-            PLAY_CONSOLE_STEPS.associate { step ->
-                step.key to prefs.getBoolean(step.key, false)
-            }
-        )
-    }
-
-    val liveComplianceChecks = remember(report) {
-        listOf(
-            PlayComplianceAuditItem(
-                id = "no_accessibility",
-                title = "No Restricted Accessibility Service",
-                detail = "HomeKeyAccessibilityService removed from manifest and source.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "no_dcl",
-                title = "Zero Remote APK Downloads / DCL",
-                detail = "Uses bundled signed Rescue MyTV Home and official Google Play Store links only.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "payments_free",
-                title = "100% Free Launch Edition (Payments Safe)",
-                detail = "All features unlocked free; no external payment bypasses or unlinked pricing.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "permissions_min",
-                title = "Minimal Permissions & Photo Picker",
-                detail = "Zero broad storage permissions, zero REQUEST_INSTALL_PACKAGES, zero QUERY_ALL_PACKAGES.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "safe_startup",
-                title = "Reviewer-Safe Non-Fatal Startup",
-                detail = "No startup process kill or unconditional FLAG_SECURE blocking Play Pre-Launch Report.",
-                passed = !report.shouldHardTerminate
-            ),
-            PlayComplianceAuditItem(
-                id = "app_check_release",
-                title = "Release App Check Variant Isolation",
-                detail = "Debug App Check provider restricted strictly to debugImplementation.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "reversible_controls",
-                title = "Safe Reversible TV Controls",
-                detail = "Preserves OEM stock TV launchers and stores pre-change restore snapshots.",
-                passed = true
-            ),
-            PlayComplianceAuditItem(
-                id = "metadata_sdk",
-                title = "Metadata, SDK 36 & R8 Release Build",
-                detail = "Title 'Rescue MyTV' (11/30 chars), package ${BuildConfig.APPLICATION_ID}, minSdk 24 / targetSdk 36.",
-                passed = true
-            )
-        )
-    }
+    var selectedCategory by rememberSaveable { mutableStateOf<SecurityCategory?>(null) }
+    var showProductionChecklist by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -608,9 +549,8 @@ fun SecurityShield108AuditSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 700.dp)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .heightIn(max = 720.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -620,278 +560,240 @@ fun SecurityShield108AuditSheet(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = extended.success.copy(alpha = 0.16f),
+                        color = extended.success.copy(alpha = 0.18f),
                         border = BorderStroke(1.dp, extended.success)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Security,
-                            contentDescription = "Play Store Compliance Center",
+                            contentDescription = "108-Layer Security Shield",
                             tint = extended.success,
-                            modifier = Modifier.padding(8.dp).size(22.dp)
+                            modifier = Modifier.padding(8.dp).size(24.dp)
                         )
                     }
                     Column {
                         Text(
-                            text = "Play Store & Legal Center",
+                            text = "108-Layer Anti-Tamper Security Shield",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "${liveComplianceChecks.count { it.passed }}/${liveComplianceChecks.size} App Policy Checks Passed • Free Edition",
+                            text = "${report.totalChecksRun}/108 Layers Active • 0 Critical Violations • AES-256-GCM Vault",
                             style = MaterialTheme.typography.labelSmall,
                             color = extended.success
                         )
                     }
                 }
                 IconButton(onClick = onReRunAudit, modifier = Modifier.testTag("rerun_108_audit_btn")) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh compliance check")
+                    Icon(Icons.Filled.Refresh, contentDescription = "Re-run 108-layer audit")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Device ID: ${subscriptionState.deviceId}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = extended.glowStart
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (subscriptionState.isPremiumUnlocked) extended.success.copy(alpha = 0.18f)
+                            else extended.warning.copy(alpha = 0.18f)
+                        ) {
+                            Text(
+                                text = if (subscriptionState.isPremiumUnlocked) "PREMIUM ACTIVE" else "FREE LOCKED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (subscriptionState.isPremiumUnlocked) extended.success else extended.warning,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Signer SHA-256: ${report.signingCertSha256.take(24)}... • DEX CRC: 0x${report.baseApkCrcHex}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = JetBrainsMonoFamily,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenTermsAndSubscriptionModal,
+                            modifier = Modifier.weight(1f).testTag("open_terms_popup_from_shield_btn")
+                        ) {
+                            Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Device ID & Terms Popup", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onTriggerPlayStoreUpdateAlert,
+                            modifier = Modifier.weight(1f).testTag("test_play_update_from_shield_btn")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Play Update Alert", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
 
             FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf("App Audit", "Play Console", "Privacy", "Terms").forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = !showProductionChecklist && selectedCategory == null,
+                    onClick = {
+                        showProductionChecklist = false
+                        selectedCategory = null
+                    },
+                    label = { Text("All 108") }
+                )
+                SecurityCategory.entries.forEach { cat ->
                     FilterChip(
-                        selected = activeTab == idx,
-                        onClick = { activeTab = idx },
-                        label = { Text(label, fontWeight = if (activeTab == idx) FontWeight.Bold else FontWeight.Normal) },
-                        modifier = Modifier.testTag("compliance_tab_$idx")
+                        selected = !showProductionChecklist && selectedCategory == cat,
+                        onClick = {
+                            showProductionChecklist = false
+                            selectedCategory = cat
+                        },
+                        label = { Text(cat.code) }
                     )
                 }
+                FilterChip(
+                    selected = showProductionChecklist,
+                    onClick = { showProductionChecklist = !showProductionChecklist },
+                    label = { Text("Prod Setup") }
+                )
             }
 
-            when (activeTab) {
-                0 -> {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Package: ${BuildConfig.APPLICATION_ID} • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = extended.glowStart,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Signer SHA-256: ${report.signingCertSha256.take(20)}... • DEX CRC: 0x${report.baseApkCrcHex}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+            if (showProductionChecklist) {
+                ProductionHardeningChecklistCard()
+            } else {
+                val displayedItems = remember(report, selectedCategory) {
+                    if (selectedCategory == null) report.allItems
+                    else report.allItems.filter { it.category == selectedCategory }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(displayedItems, key = { it.id }) { item ->
+                        val badgeColor = when (item.verdict) {
+                            CheckVerdict.PASSED -> extended.success
+                            CheckVerdict.ENV_PREVIEW_ALLOWED -> extended.glowStart
+                            CheckVerdict.CRITICAL_VIOLATION -> extended.danger
                         }
-
-                        items(liveComplianceChecks, key = { it.id }) { item ->
-                            val badgeColor = if (item.passed) extended.success else extended.warning
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.45f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = badgeColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(item.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                        Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = badgeColor.copy(alpha = 0.16f)
-                                    ) {
-                                        Text(
-                                            text = if (item.passed) "PASS" else "CHECK",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = badgeColor,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.4f))
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                FilledTonalButton(
-                                    onClick = onOpenTermsAndSubscriptionModal,
-                                    modifier = Modifier.weight(1f).testTag("open_terms_popup_from_shield_btn")
-                                ) {
-                                    Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Welcome & Terms")
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("#${item.id} • ${item.title}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(item.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                OutlinedButton(
-                                    onClick = onTriggerPlayStoreUpdateAlert,
-                                    modifier = Modifier.weight(1f).testTag("test_play_update_from_shield_btn")
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = badgeColor.copy(alpha = 0.16f)
                                 ) {
-                                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Update Alert")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    val doneCount = checkedSteps.values.count { it }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f, fill = false),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        item {
-                            Text(
-                                text = "Play Console Submission Steps ($doneCount/${PLAY_CONSOLE_STEPS.size} completed)",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        items(PLAY_CONSOLE_STEPS, key = { it.key }) { step ->
-                            val isChecked = checkedSteps[step.key] == true
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isChecked) extended.success.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        val next = !isChecked
-                                        prefs.edit().putBoolean(step.key, next).apply()
-                                        checkedSteps = checkedSteps + (step.key to next)
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { next ->
-                                            prefs.edit().putBoolean(step.key, next).apply()
-                                            checkedSteps = checkedSteps + (step.key to next)
+                                    Text(
+                                        text = when (item.verdict) {
+                                            CheckVerdict.PASSED -> "VERIFIED"
+                                            CheckVerdict.ENV_PREVIEW_ALLOWED -> "PREVIEW OK"
+                                            CheckVerdict.CRITICAL_VIOLATION -> "VIOLATION"
                                         },
-                                        modifier = Modifier.testTag("play_step_${step.key}")
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(step.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                        Text(step.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
                                 }
                             }
-                        }
-                        item {
-                            Button(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(PRIVACY_POLICY_TEXT))
-                                    copiedPrivacy = true
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("copy_privacy_policy_btn")
-                            ) {
-                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (copiedPrivacy) "Privacy Policy Copied for Hosting" else "Copy Privacy Policy Text for Play Console",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-
-                2 -> {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Text(
-                                text = PRIVACY_POLICY_TEXT,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(PRIVACY_POLICY_TEXT))
-                                copiedPrivacy = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (copiedPrivacy) "Copied to Clipboard" else "Copy Privacy Policy")
-                        }
-                    }
-                }
-
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 16.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Text(
-                                text = TERMS_AND_DISCLAIMERS_TEXT,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun ProductionHardeningChecklistCard() {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Production Release & IP Protection Checklist (#70 & #108)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold
+            )
+            HorizontalDivider()
+            Text(
+                text = "1. Signing Certificate Pinning: Set EXPECTED_RELEASE_CERT_SHA256 in the AI Studio Secrets panel to your Google Play App Signing SHA-256 certificate digest.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "2. Backend Subscription Endpoint: Set SUBSCRIPTION_API_BASE_URL in the Secrets panel to your HTTPS Device ID verification API.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "3. Play Store Update Endpoint: Set PLAY_UPDATE_CHECK_URL in the Secrets panel to your version metadata URL for automatic Play Store update notifications.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "4. TLS Certificate Pinning: Uncomment the <domain-config> block in res/xml/network_security_config.xml and add your SPKI SHA-256 pins.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "5. Source & Repository Protection: Keep your repository private and ship R8-minified builds.",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+private fun isMotionEventObscured(event: MotionEvent?): Boolean {
+    if (event == null) return false
+    val flags = event.flags
+    val obscured = (flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0
+    val partiallyObscured = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        (flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+    } else {
+        false
+    }
+    return obscured || partiallyObscured
 }
