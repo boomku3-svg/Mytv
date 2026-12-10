@@ -1,0 +1,161 @@
+# PROMPT FOR GOOGLE AI STUDIO: UPDATE APP WITH 6 TABS, LIVE INSTALLATION PROCESS & FIX ALL BUGS
+
+Update my existing TV Management & Launcher Customizer app ("Clean Your TV") using the complete specification, **6-tab architecture**, **live step-by-step installation process (`Making it clean`)**, ADB command pipeline, and bug fixes listed below. Keep the UI dark-mode, clean, responsive, and resilient against connection/ADB/state errors.
+
+---
+
+## 1. CORE APP ARCHITECTURE (6 TABS NAVIGATION)
+
+Organize the entire application cleanly into **6 distinct tabs** with shared global state (connected device, ADB debugging status, live installation progress, theme config, restore points, and execution logs):
+
+### Tab 1: Overview (Device Dashboard)
+- **Header & Status Pill:** Show connected device name (e.g., `Raspberry Pi 5`), live status indicator (`Connected` / `Working` / `Disconnected` / `Debugging off`), and quick Settings shortcut.
+- **Device Hero Card:** TV preview card with device name, last check timestamp (`Clean. Checked 10 Dec`), status badge (`Custom` / `Stock`), and primary button `Run Setup again`.
+- **Compatibility Notice Banner:** Info card (`"We haven't met this exact TV before, so we were careful with it..."`) with `Help add this TV` action button.
+- **Quick Summary Cards:**
+  - `Make it yours` (shows pinned dock apps: `YouTube`, `Prime Video`, `JioHotstar`)
+  - `Cards and modules`
+  - `Switched off (1)` (*"Put any of them back"*)
+  - `Check for leftovers` (*"After a TV software update"*)
+  - `Restore point` (shows latest snapshot e.g., `10 Dec, 14:34` — *"Undo anything from here"*)
+  - `TV settings`
+  - `+ Set up another TV`
+
+### Tab 2: Setup, Installation Process & ADB Pipeline
+- **TV Brand & Pairing Selector:** Brand chips (`Xiaomi`, `TCL`, `Sony`, `Hisense`, `Philips`, `Google`, `Amazon`, `Other`) with step indicator (`Step 3 of 3`) and connection progress (`Connecting...` -> `Reading what's on the TV...`).
+- **Setup Action Controls:**
+  - Primary button: `Switch the home screen` (launches the **"Making it clean"** live installation process)
+  - Secondary button: `Customise`
+  - Toggle: `Show the progress on the TV` (default: ON)
+  - Toggle: `Home button helper` (maps TV Home button to custom launcher)
+  - Toggle: `Keep debugging on`
+
+- **LIVE INSTALLATION PROCESS SCREEN (`Making it clean`):**
+  When the user triggers `Switch the home screen` or `Run Setup again`, render a dedicated real-time installation tracker with:
+  - **Top Status Pill:** `Raspberry Pi 5 • Working` (with spinning indicator).
+  - **Header & Overall Progress Bar:** Title `Making it clean` on the left, live percentage (`31%` -> `37%` -> `100%`) on the right, and a smooth horizontal progress bar below.
+  - **Collapsible Completed Steps Summary:** Green checkmark with summary count (e.g., `✓ 6 earlier steps` -> `✓ 7 earlier steps` — expandable to inspect completed steps).
+  - **Sequential Live Step Checklist (with active spinner `◐`, completed check `✓`, and pending circle `○`):**
+    1. Connecting & creating safety restore point (`RESTORE POINT`)
+    2. Uploading bundled home screen APK & assets
+    3. Installing the new home screen (`com.gathlin.tvhome`)
+    4. Setting up curtain overlay (`tv.cleanyour.curtain`)
+    5. Preparing theme & dock configuration
+    6. Verifying launcher permissions
+    7. `Sending the look to the TV`
+    8. `Clearing the old wallpaper`
+    9. `Restarting the home screen`
+    10. `Starting the new home screen`
+    11. `Preparing the safety timer`
+    12. `Arming the safety timer`
+    13. `Switching off the TV's own home screen`
+    14. `Making the new home screen the default`
+    15. `Checking the home screen`
+    16. `Confirming the new home screen`
+    17. `Disarming the safety timer`
+  - **`Live from the TV` Mirror Preview Card:**
+    - Rounded dark card with badge `Live from the TV` at top-right.
+    - Displays real-time visual preview of what the TV screen is currently showing (floating dark UI cards, ambient golden glow animation, `RESTORE POINT` badge, sub-progress bar `Installing the new home screen 72%`, and subtitle `"Keep the TV on. Your phone shows the details."`).
+  - **Bottom Guidance & Emergency Rollback:**
+    - Reassurance text: `"Keep the TV on. You can put the phone down; we'll buzz when it's time to look at the TV."` (triggers haptic buzz on completion).
+    - Emergency abort button at bottom: `Stop and undo` (cancels active execution, disarms safety timer, and restores from the `RESTORE POINT`).
+
+- **Command Queue & Execution Console (`SHOW COMMANDS` + `Copy as commands`):**
+  Execute and display commands sequentially with live status (`pending`, `running`, `success`, `error`) and exit-code checks:
+  1. `sync /data/user/0/tv.cleanyour.app/files/bundled/... /data/local/tmp/cleanyourtv/`
+  2. `am start -n tv.cleanyour.curtain/.curtainActivity`
+  3. `am broadcast -n tv.cleanyour.curtain/.CueReceiver -a tv.cleanyour.curtain.CUE`
+  4. `am start -W -n com.gathlin.tvhome/.MainActivity`
+  5. `mkdir -p /data/local/tmp/cleanyourtv`
+  6. `sync /data/local/tmp/cleanyourtv/theme-config.json`
+  7. `run-as com.gathlin.tvhome rm -f /sdcard/Android/data/com.gathlin.tvhome/files/config.json 2>/dev/null`
+  8. `content delete --uri content://com.gathlin.tvhome.theme/wallpaper`
+  9. `am force-stop com.gathlin.tvhome`
+  10. `am start -n com.gathlin.tvhome/.MainActivity`
+  11. `pm uninstall --user 0 tv.cleanyour.curtain`
+
+### Tab 3: Look & Theme (`Make it yours` - Visuals)
+- **Live Interactive TV Preview Card:**
+  - Dynamically renders live time (synced to real clock or selected 12h/24h mode), current date, greeting (`GOOD AFTERNOON`), status pills (`Inputs`, `Home Wi-Fi`, `Settings`), focused app banner (`YouTube`), and dock tiles (`YouTube`, `Prime Video`, `JioHotstar`).
+- **Look Customizer:**
+  - **Picture / Wallpaper Presets:** `Choose a photo`, `No picture`, `Aurora`, `Mountains`, `Lamp light`, `Neon`, `Cobalt`.
+  - **Style Presets:** `Classic`, `Glass`, `Spotlight`, `All apps`, `Calm`.
+  - **Apps in a Row (Grid Columns):** Segmented selector `4`, `5`, `6`, `7`, `8` with helper text explaining tile size and dock behavior.
+  - **Layout Toggles:** `Every app in one row`, `Names under every app`, `More options` (lively movement, plus glow, dock and buttons), and `Put back the earlier look`.
+- **Widgets & Clock:**
+  - `Clock`: Greeting toggle + mode (`Plain` vs `With your name`).
+  - `Date`: `Date under the clock` toggle, `Brighter date` toggle.
+  - `Time`: `Like the TV`, `12 hours`, `24 hours`.
+- **Inputs & Screensaver:**
+  - `Inputs and Live TV`: When the TV starts (`Home` vs `An app`), `Live TV tile` toggle.
+  - `Screensaver`: `The TV's own` vs `Clock`.
+
+### Tab 4: Apps & Dock Manager
+- **Dock Manager (`Your dock`):**
+  - Manage up to 4 bottom dock apps with drag-to-reorder handles, `-` remove button, `+` add from installed TV apps (`Documentsui`, `Kgurgul Cpuinfo`, `TV settings`, `Vending`, `Virtualization Terminal`), and `Done` save button.
+- **Launcher Behavior Toggles:**
+  - `Move apps with the remote` (Hold OK on any app to move).
+  - `App library` (Library button after last row).
+- **Hidden Apps (`HIDDEN APPS`):**
+  - Toggle visibility per package (`Documentsui`, `Kgurgul Cpuinfo`, `TV settings`, `Vending`, `Virtualization Terminal`).
+- **Custom App Renaming (`NAMES`):**
+  - Editable inputs for custom display names: `YouTube shows as`, `Prime Video shows as`, `JioHotstar shows as` (fallback to original app name if left empty).
+- **Active Home Screen Switcher:**
+  - Radio selector between `Make it yours` (custom launcher) and `Use the TV's own home screen` (keeps custom launcher installed so user can switch back anytime).
+
+### Tab 5: Backup, Recovery & Maintenance
+- **Restore Points (`Restore point`):**
+  - Create timestamped snapshots before applying changes (`10 Dec, 14:34`) and one-tap `Undo anything from here` rollback.
+- **Leftover Scanner (`Check for leftovers`):**
+  - Scan and clean orphaned files/configs after a TV OS/software update.
+- **Disabled Components (`Switched off`):**
+  - List disabled TV packages/modules with a count badge (`Switched off (1)`) and one-tap restore (`Put any of them back`).
+- **Cards & Modules (`Cards and modules`):**
+  - Enable/disable individual launcher cards, rows, and system modules.
+
+### Tab 6: App Settings & Security
+- **Accessibility & Feedback:**
+  - `Large text follows system` toggle.
+  - `Haptics` toggle (*"Small taps when something finishes or needs you"*).
+- **About & Security Info:**
+  - App Version (`0.5.0-beta1`).
+  - `Bundled home screen app`: Package & SHA-256 fingerprint (`com.gathlin.tvhome 3.3 - sha256 3845 8c96 b8a2`).
+  - `Phone key`: Software-wrapped key fingerprint (`A7:70:BE:77:79:70:89:6B:21:6E:32:25:8F:B5:94:99`).
+- **Diagnostics & Reset Actions:**
+  - `Check for updates`
+  - `Licences` & `Privacy`
+  - `Report a problem` (generates diagnostic report preview first, then allows sharing or posting to GitHub)
+  - `Connection details` (shows Wi-Fi, IP, and TV ADB info)
+  - `Reset my key` (with confirmation modal)
+  - `Delete everything` (wipes TV records, journal, restore points, diagnostics log, and phone key with strict double-confirmation modal)
+
+---
+
+## 2. CRITICAL BUGS & ERRORS TO FIX
+
+Fix all of the following bugs and edge cases across the app:
+
+1. **Header Connection vs Debugging/Working State Mismatch:**
+   - **Bug:** Top status pill shows `Debugging off` even when the device transitions to `Raspberry Pi 5 • Connected` or `Raspberry Pi 5 • Working`.
+   - **Fix:** Use a single unified state machine (`DISCONNECTED` -> `CONNECTING` -> `DEBUGGING_OFF` -> `CONNECTED_READY` -> `WORKING_INSTALLING`) so the top pill, installation tracker, and overview card always reflect the exact real-time ADB connection state.
+2. **Overall Progress vs `Live from the TV` Progress Sync Bug:**
+   - **Bug:** In the `Making it clean` screen, overall header progress (`31%` / `37%`) and the `Live from the TV` card sub-progress (`Installing the new home screen 72%`) can get out of sync or stall if a step fails.
+   - **Fix:** Bind both the overall step percentage and the TV curtain sub-progress bar to the same step-pipeline engine, with automatic timeout recovery and clear error state if a step stalls.
+3. **Safety Timer & `Stop and undo` Rollback Reliability:**
+   - **Bug:** If the user taps `Stop and undo` mid-installation (e.g., after `Switching off the TV's own home screen`), the TV could be left without an active default launcher if rollback isn't atomic.
+   - **Fix:** Ensure `Arming the safety timer` auto-reverts the stock launcher on the TV if confirmation isn't received within the safety window, and make `Stop and undo` execute an atomic rollback to the pre-install `RESTORE POINT`.
+4. **Hardcoded / Static Date & Time in Live TV Preview:**
+   - **Bug:** The TV preview card displays hardcoded `2:45 PM` and `THURSDAY 28 DECEMBER`, which conflicts with the device card's `10 Dec` timestamp and time format settings.
+   - **Fix:** Bind the live TV preview clock and date dynamically to the current system time (or selected `12 hours` / `24 hours` preference) and update the greeting (`GOOD MORNING` / `GOOD AFTERNOON` / `GOOD EVENING`) automatically.
+5. **Black Screen Flash During Navigation (`00:26` Transition Bug):**
+   - **Bug:** Navigating between Setup/Customise and Overview briefly renders a completely blank black screen.
+   - **Fix:** Replace abrupt screen unmounts with smooth route transitions and a loading skeleton/shimmer state while reading TV state.
+6. **Silent Shell/ADB Command Failures (`run-as` & `pm uninstall`):**
+   - **Bug:** Commands like `run-as com.gathlin.tvhome rm -f ...` fail silently on release builds (`Package is not debuggable`), and `pm uninstall --user 0 tv.cleanyour.curtain` can fail if the helper package isn't installed.
+   - **Fix:** Wrap every shell command in an execution handler that checks package existence (`pm list packages`), falls back gracefully if `run-as` is restricted, logs stdout/stderr per step, and never crashes the pipeline on non-critical cleanup commands.
+7. **Dock Overflow & Duplicate App Prevention:**
+   - **Bug:** Adding more than 4 apps to `Your dock` or adding an already-docked app causes layout overflow in the 4-column preview.
+   - **Fix:** Enforce a strict max-4 limit on the dock array, disable `+` buttons when the dock is full (showing `"Dock is full (4/4)"`), and automatically filter docked apps out of the available list.
+8. **Unsaved Customization State Loss & Destructive Action Safeguards:**
+   - **Bug:** Navigating back from `Look`, `Apps`, or `Widgets` without sending changes to the TV can lose user edits, and `Reset my key` / `Delete everything` lack confirmation prompts.
+   - **Fix:** Persist all `Make it yours` changes immediately in local draft state, show an `"Unsaved changes — Send to TV"` banner, and add explicit confirmation modals for `Reset my key` and `Delete everything`.

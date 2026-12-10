@@ -39,6 +39,7 @@ data class AdbShellResult(
 sealed class AdbConnectResult {
     data class Connected(val banner: String, val host: String, val port: Int) : AdbConnectResult()
     data class AwaitingTvApproval(val message: String) : AdbConnectResult()
+    data class DebuggingOff(val reason: String) : AdbConnectResult()
     data class Failed(val reason: String) : AdbConnectResult()
 }
 
@@ -91,8 +92,13 @@ class AdbClient(private val crypto: AdbCrypto) {
     var deviceBanner: String = ""
         private set
 
+    @Volatile
+    var onTransportLost: ((String) -> Unit)? = null
+
     val isConnected: Boolean
-        get() = socket?.let { it.isConnected && !it.isClosed } == true
+        get() = socket?.let {
+            it.isConnected && !it.isClosed && !it.isInputShutdown && !it.isOutputShutdown
+        } == true
 
     suspend fun connect(
         host: String,
@@ -162,13 +168,25 @@ class AdbClient(private val crypto: AdbCrypto) {
                 AdbConnectResult.AwaitingTvApproval(
                     "Timed out waiting for TV response. Check your TV screen for the \"Allow USB debugging?\" prompt, select \"Always allow\", and tap Connect again."
                 )
-            } catch (e: IOException) {
-                closeInternal()
-                AdbConnectResult.Failed(
-                    "Could not reach $host:$port (${e.message ?: "connection refused"}). Confirm USB/Network Debugging is ON and both devices share the same Wi-Fi."
+            } catch (e: java.net.ConnectException) {
+                closeInternal(notifyLost = false)
+                AdbConnectResult.DebuggingOff(
+                    "ADB debugging appears to be OFF on $host:$port (${e.message ?: "connection refused"}). Enable USB / Network debugging on the TV."
                 )
+            } catch (e: IOException) {
+                closeInternal(notifyLost = false)
+                val msg = e.message ?: "connection refused"
+                if (msg.contains("ECONNREFUSED", ignoreCase = true) || msg.contains("refused", ignoreCase = true)) {
+                    AdbConnectResult.DebuggingOff(
+                        "ADB debugging appears to be OFF on $host:$port ($msg). Enable USB / Network debugging on the TV."
+                    )
+                } else {
+                    AdbConnectResult.Failed(
+                        "Could not reach $host:$port ($msg). Confirm USB/Network Debugging is ON and both devices share the same Wi-Fi."
+                    )
+                }
             } catch (e: Exception) {
-                closeInternal()
+                closeInternal(notifyLost = false)
                 AdbConnectResult.Failed("ADB handshake error: ${e.message ?: e.javaClass.simpleName}")
             }
         }
@@ -248,7 +266,7 @@ class AdbClient(private val crypto: AdbCrypto) {
                     )
                 }
             } catch (e: Exception) {
-                closeInternal()
+                closeInternal(notifyLost = true, reason = e.message ?: "ADB shell transport closed")
                 val text = outBuffer.toString("UTF-8").trim()
                 AdbShellResult(
                     command = command,
@@ -326,6 +344,77 @@ class AdbClient(private val crypto: AdbCrypto) {
             stdout = stdoutText,
             stderr = stderrText
         )
+    }
+
+    /**
+     * Checks whether [packageName] is currently installed on the TV without throwing.
+     */
+    suspend fun isPackageInstalled(packageName: String): Boolean {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isBlank() || !isConnected) return false
+        val res = shellWithExitCode("pm list packages $cleanPkg", timeoutMs = 8_000)
+        return res.output.lineSequence().any {
+            it.trim().removePrefix("package:").substringBefore("=").trim().equals(cleanPkg, ignoreCase = true)
+        }
+    }
+
+    /**
+     * Resilient shell executor that handles known non-debuggable `run-as` restrictions and
+     * optional package cleanup (`pm uninstall --user 0`) gracefully without breaking the pipeline.
+     */
+    suspend fun runResilientCleanCommand(
+        command: String,
+        requiredPackage: String? = null,
+        fallbackCommand: String? = null,
+        nonCritical: Boolean = false,
+        timeoutMs: Int = 20_000
+    ): AdbShellResult {
+        if (!requiredPackage.isNullOrBlank()) {
+            val installed = isPackageInstalled(requiredPackage)
+            if (!installed) {
+                return AdbShellResult(
+                    command = command,
+                    output = "Skipped cleanly — $requiredPackage is not installed on this TV.",
+                    success = true,
+                    exitCode = 0,
+                    stdout = "Skipped ($requiredPackage not installed)"
+                )
+            }
+        }
+
+        val primary = shellWithExitCode(command, timeoutMs = timeoutMs)
+        if (primary.success) return primary
+
+        val combined = (primary.output + " " + primary.stderr).lowercase()
+        val isRunAsRestricted = command.trimStart().startsWith("run-as ") && (
+            "not debuggable" in combined ||
+                "unknown package" in combined ||
+                "permission denied" in combined ||
+                primary.exitCode != 0
+            )
+
+        if (isRunAsRestricted && !fallbackCommand.isNullOrBlank()) {
+            val fallback = shellWithExitCode(fallbackCommand, timeoutMs = timeoutMs)
+            return if (fallback.success || nonCritical) {
+                fallback.copy(
+                    command = command,
+                    success = true,
+                    exitCode = 0,
+                    stdout = fallback.stdout.ifBlank { "Fallback applied cleanly (release build run-as restricted)" }
+                )
+            } else {
+                fallback
+            }
+        }
+
+        if (nonCritical) {
+            return primary.copy(
+                success = true,
+                exitCode = 0,
+                stdout = primary.stdout.ifBlank { "Non-critical cleanup skipped (${primary.output.take(120).ifBlank { "exit=${primary.exitCode}" }})" }
+            )
+        }
+        return primary
     }
 
     suspend fun pushBytes(
@@ -431,7 +520,7 @@ class AdbClient(private val crypto: AdbCrypto) {
                     Result.success(Unit)
                 }
             } catch (e: Exception) {
-                closeInternal()
+                closeInternal(notifyLost = true, reason = e.message ?: "ADB sync push failed")
                 Result.failure(e)
             } finally {
                 if (isConnected) {
@@ -516,7 +605,7 @@ class AdbClient(private val crypto: AdbCrypto) {
                 }
                 Result.success(fileOut.toByteArray())
             } catch (e: Exception) {
-                closeInternal()
+                closeInternal(notifyLost = true, reason = e.message ?: "ADB sync pull failed")
                 Result.failure(e)
             }
         }
@@ -571,11 +660,12 @@ class AdbClient(private val crypto: AdbCrypto) {
 
     suspend fun disconnect() = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            closeInternal()
+            closeInternal(notifyLost = false)
         }
     }
 
-    private fun closeInternal() {
+    private fun closeInternal(notifyLost: Boolean = false, reason: String = "ADB connection closed") {
+        val wasConnected = socket != null || connectedHost != null
         runCatching { input?.close() }
         runCatching { output?.close() }
         runCatching { socket?.close() }
@@ -584,6 +674,9 @@ class AdbClient(private val crypto: AdbCrypto) {
         socket = null
         connectedHost = null
         deviceBanner = ""
+        if (notifyLost && wasConnected) {
+            onTransportLost?.invoke(reason)
+        }
     }
 
     private fun writeMessage(command: Int, arg0: Int, arg1: Int, data: ByteArray) {

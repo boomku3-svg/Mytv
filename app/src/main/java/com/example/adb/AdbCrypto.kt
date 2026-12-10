@@ -26,23 +26,71 @@ class AdbCrypto(context: Context) {
     private val publicKeyFile by lazy { File(keyDir, "adbkey.x509") }
     private val adbPubFile by lazy { File(keyDir, "adbkey.pub") }
 
-    private val keyPair: KeyPair by lazy { loadOrGenerateKeyPair() }
+    private val lock = Any()
+    @Volatile
+    private var cachedKeyPair: KeyPair? = null
+    @Volatile
+    private var cachedPublicKeyPayload: ByteArray? = null
+    @Volatile
+    private var cachedFingerprint: String? = null
 
-    val publicKeyPayload: ByteArray by lazy {
-        val text = if (adbPubFile.exists()) {
-            adbPubFile.readText()
-        } else {
-            val encoded = encodeAdbPublicKey(keyPair.public as RSAPublicKey, "mytv@android")
-            adbPubFile.writeText(encoded)
-            encoded
+    private fun getOrInitKeyPair(): KeyPair {
+        cachedKeyPair?.let { return it }
+        return synchronized(lock) {
+            cachedKeyPair ?: loadOrGenerateKeyPair().also { cachedKeyPair = it }
         }
-        (text + "\u0000").toByteArray(Charsets.UTF_8)
     }
 
-    val keyFingerprint: String by lazy {
-        val raw = keyPair.public.encoded
+    val publicKeyPayload: ByteArray
+        get() {
+            cachedPublicKeyPayload?.let { return it }
+            return synchronized(lock) {
+                cachedPublicKeyPayload ?: run {
+                    val kp = getOrInitKeyPair()
+                    val text = if (adbPubFile.exists()) {
+                        adbPubFile.readText()
+                    } else {
+                        val encoded = encodeAdbPublicKey(kp.public as RSAPublicKey, "mytv@android")
+                        adbPubFile.writeText(encoded)
+                        encoded
+                    }
+                    (text + "\u0000").toByteArray(Charsets.UTF_8).also { cachedPublicKeyPayload = it }
+                }
+            }
+        }
+
+    val keyFingerprint: String
+        get() {
+            cachedFingerprint?.let { return it }
+            return synchronized(lock) {
+                cachedFingerprint ?: computeFingerprint(getOrInitKeyPair()).also { cachedFingerprint = it }
+            }
+        }
+
+    /**
+     * Deletes the persisted RSA-2048 ADB keypair and generates a brand-new keypair at runtime.
+     * Returns the fresh SHA-256 fingerprint string.
+     */
+    fun resetKeyPair(): String = synchronized(lock) {
+        runCatching { privateKeyFile.delete() }
+        runCatching { publicKeyFile.delete() }
+        runCatching { adbPubFile.delete() }
+        cachedKeyPair = null
+        cachedPublicKeyPayload = null
+        cachedFingerprint = null
+
+        val fresh = generateAndSaveKeyPair()
+        cachedKeyPair = fresh
+        val encoded = encodeAdbPublicKey(fresh.public as RSAPublicKey, "mytv@android")
+        adbPubFile.writeText(encoded)
+        cachedPublicKeyPayload = (encoded + "\u0000").toByteArray(Charsets.UTF_8)
+        computeFingerprint(fresh).also { cachedFingerprint = it }
+    }
+
+    private fun computeFingerprint(kp: KeyPair): String {
+        val raw = kp.public.encoded
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(raw)
-        digest.take(8).joinToString(":") { "%02X".format(it) }
+        return digest.take(16).joinToString(":") { "%02X".format(it) }
     }
 
     /**
@@ -50,8 +98,9 @@ class AdbCrypto(context: Context) {
      * as expected by Android's adbd daemon.
      */
     fun signToken(token: ByteArray): ByteArray {
+        val kp = getOrInitKeyPair()
         val cipher = Cipher.getInstance("RSA/ECB/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, keyPair.private)
+        cipher.init(Cipher.ENCRYPT_MODE, kp.private)
 
         // ASN.1 DigestInfo prefix for SHA-1
         val sha1Prefix = byteArrayOf(
@@ -85,7 +134,10 @@ class AdbCrypto(context: Context) {
             }.getOrNull()
             if (loaded != null) return loaded
         }
+        return generateAndSaveKeyPair()
+    }
 
+    private fun generateAndSaveKeyPair(): KeyPair {
         val generator = KeyPairGenerator.getInstance("RSA")
         generator.initialize(2048)
         val created = generator.generateKeyPair()

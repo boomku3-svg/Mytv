@@ -7,6 +7,8 @@ import com.example.adb.LauncherTakeoverResult
 import com.example.adb.TvHardwareSpecReport
 import com.example.adb.TvRemoteFileEntry
 import com.example.ai.AiWallpaperUiState
+import com.example.cleanyourtv.AdbUnifiedState
+import com.example.cleanyourtv.CleanYourTvHubState
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.model.AdbLogEntry
 import com.example.data.model.AiChatMessage
@@ -49,6 +51,7 @@ data class TransferState(
 
 data class MainUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val unifiedConnectionState: AdbUnifiedState = AdbUnifiedState.DISCONNECTED,
     val networkPosture: NetworkPosture = NetworkPosture.WIFI,
     val isWifiConnected: Boolean = true,
     val connectedTvName: String = "",
@@ -129,6 +132,7 @@ data class MainUiState(
     val aiStatusText: String = "",
     val adbLogs: List<AdbLogEntry> = emptyList(),
     val allCleanState: AllCleanUiState = AllCleanUiState(),
+    val cleanYourTvState: CleanYourTvHubState = CleanYourTvHubState(),
     val statusBanner: String? = null,
     val isStatusError: Boolean = false
 )

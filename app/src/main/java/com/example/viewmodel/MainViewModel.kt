@@ -34,6 +34,13 @@ import com.example.ai.AiWallpaperUiState
 import com.example.ai.ensureFirebaseInitialized
 import com.example.apps.packages.TvPackageManagerService
 import com.example.backup.restore.TvBackupRestoreService
+import com.example.cleanyourtv.AdbUnifiedState
+import com.example.cleanyourtv.CleanTvActiveHomeMode
+import com.example.cleanyourtv.CleanTvDraftConfig
+import com.example.cleanyourtv.CleanTvInstallPipelineState
+import com.example.cleanyourtv.CleanYourTvDraftStore
+import com.example.cleanyourtv.CleanYourTvHubState
+import com.example.cleanyourtv.CleanYourTvPipelineRunner
 import com.example.data.catalog.DebloatCatalog
 import com.example.data.local.MyTvDatabase
 import com.example.data.local.PendingRestoreTaskEntity
@@ -126,6 +133,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val backupRestoreService = TvBackupRestoreService(debloatEngine)
     private val profileExportService = TvProfileExportService()
     private val cleanYourTvEngine = CleanYourTvEngine(application, adbClient, debloatEngine, proToolbox, launcherInstaller)
+    private val cleanYourTvDraftStore = CleanYourTvDraftStore(application)
+    private val cleanYourTvPipelineRunner = CleanYourTvPipelineRunner(
+        application,
+        adbClient,
+        debloatEngine,
+        launcherInstaller,
+        cleanYourTvDraftStore
+    )
     private val multiTvBatchRunner = DefaultMultiTvBatchRunner()
     val automationRecipeEngine = DefaultAutomationRecipeEngine()
     private val healthHistoryStore = TvHealthHistoryStore()
@@ -138,9 +153,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val aiMsgCounter = AtomicLong(1)
     private val allCleanLogCounter = AtomicLong(1)
     private val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private var connectJob: Job? = null
     private var discoveryJob: Job? = null
     private var liveMirrorJob: Job? = null
     private var allCleanJob: Job? = null
+    private var cleanTvInstallJob: Job? = null
     private var watchdogJob: Job? = null
     private var appInForeground = true
     private var autoConnectSuppressedByUser = false
@@ -203,6 +220,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshDeviceIdSubscriptionStatusInternal(forceNetworkCheck = true)
             val updateRes = updateNotifier.checkForPlayStoreUpdate(forceNotifyEvenIfOnCooldown = false)
             _playUpdateInfo.value = updateRes
+        }
+
+        // Unified ADB transport-loss hook (Bug #1 Fix): immediately sync UI state if TV socket drops
+        adbClient.onTransportLost = { reason ->
+            _uiState.update { state ->
+                val isWorking = state.cleanYourTvState.pipeline.isRunning || state.allCleanState.isRunning
+                state.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                    unifiedConnectionState = if (isWorking) AdbUnifiedState.WORKING_INSTALLING else AdbUnifiedState.DISCONNECTED,
+                    statusBanner = if (isWorking) state.statusBanner else "TV connection dropped ($reason). Tap Scan or Connect."
+                )
+            }
+        }
+
+        // Load saved CleanYourTV 0.5.0-beta1 customization draft & earlier look backup
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedDraft = cleanYourTvDraftStore.loadDraft()
+            val hasBackup = cleanYourTvDraftStore.hasEarlierLookSnapshot()
+            _uiState.update { s ->
+                s.copy(
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        draft = savedDraft,
+                        hasEarlierLookBackup = hasBackup
+                    )
+                )
+            }
         }
 
         // Offload RSA-2048 keypair generation & network interface lookup off the main thread
@@ -544,10 +587,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!isAuto) autoConnectSuppressedByUser = false
-        viewModelScope.launch {
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     connectionStatus = ConnectionStatus.CONNECTING,
+                    unifiedConnectionState = AdbUnifiedState.CONNECTING,
+                    cleanYourTvState = it.cleanYourTvState.copy(isReadingTvState = true),
                     statusBanner = if (isAuto) "Auto-connecting to $cleanIp:$port..." else "Connecting to $cleanIp:$port...",
                     isStatusError = false
                 )
@@ -559,6 +605,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.AWAITING_TV_APPROVAL,
+                            unifiedConnectionState = AdbUnifiedState.AWAITING_TV_APPROVAL,
                             statusBanner = "Look at your TV screen and tap \"Always allow from this computer\".",
                             isStatusError = false
                         )
@@ -583,14 +630,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     )
                     selectBrand(detectedBrand)
+                    val checkedAt = System.currentTimeMillis()
+                    val knownProfile = result.banner.contains("sony", true) ||
+                        result.banner.contains("tcl", true) ||
+                        result.banner.contains("xiaomi", true) ||
+                        result.banner.contains("chromecast", true) ||
+                        result.banner.contains("shield", true)
+                    val updatedDraft = _uiState.value.cleanYourTvState.draft.copy(lastCheckedEpochMs = checkedAt)
+                    cleanYourTvDraftStore.saveDraft(updatedDraft)
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.CONNECTED,
+                            unifiedConnectionState = if (it.cleanYourTvState.pipeline.isRunning || it.allCleanState.isRunning) {
+                                AdbUnifiedState.WORKING_INSTALLING
+                            } else {
+                                AdbUnifiedState.CONNECTED_READY
+                            },
                             connectedTvIp = cleanIp,
                             connectedTvPort = port,
                             connectedTvName = tvLabel,
                             deviceBanner = result.banner,
                             autoConnectStatus = "Connected to $tvLabel",
+                            cleanYourTvState = it.cleanYourTvState.copy(
+                                draft = updatedDraft,
+                                isReadingTvState = false,
+                                isKnownTvProfile = knownProfile
+                            ),
                             statusBanner = "Connected to $tvLabel (${detectedBrand.shortName})",
                             isStatusError = false
                         )
@@ -599,6 +664,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     refreshTvApps()
                     refreshTelemetry()
                     refreshInstalledLaunchers()
+                    refreshCleanYourTvDisabledApps()
                     if (themeConfig.value.liveMirrorAutoEnabled) {
                         startLiveMirrorLoop()
                     }
@@ -611,16 +677,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.AWAITING_TV_APPROVAL,
+                            unifiedConnectionState = AdbUnifiedState.AWAITING_TV_APPROVAL,
+                            cleanYourTvState = it.cleanYourTvState.copy(isReadingTvState = false),
                             statusBanner = result.message,
                             isStatusError = false
                         )
                     }
+                }
+                is AdbConnectResult.DebuggingOff -> {
+                    _uiState.update {
+                        it.copy(
+                            connectionStatus = ConnectionStatus.DISCONNECTED,
+                            unifiedConnectionState = AdbUnifiedState.DEBUGGING_OFF,
+                            cleanYourTvState = it.cleanYourTvState.copy(isReadingTvState = false),
+                            autoConnectStatus = "Debugging off on TV",
+                            statusBanner = if (isAuto) null else result.reason,
+                            isStatusError = !isAuto
+                        )
+                    }
+                    if (!isAuto) appendLog("adb connect $cleanIp:$port", result.reason, isError = true)
                 }
                 is AdbConnectResult.Failed -> {
                     val friendlyReason = formatFriendlyConnectError(cleanIp, port, result.reason)
                     _uiState.update {
                         it.copy(
                             connectionStatus = ConnectionStatus.DISCONNECTED,
+                            unifiedConnectionState = AdbUnifiedState.DISCONNECTED,
+                            cleanYourTvState = it.cleanYourTvState.copy(isReadingTvState = false),
                             autoConnectStatus = if (isAuto) "Saved TV sleeping — tap Scan or Connect" else "",
                             statusBanner = if (isAuto) null else friendlyReason,
                             isStatusError = !isAuto
@@ -667,12 +750,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnectTv() {
         autoConnectSuppressedByUser = true
+        connectJob?.cancel()
         stopLiveMirrorLoop()
         viewModelScope.launch {
             adbClient.disconnect()
             _uiState.update {
                 it.copy(
                     connectionStatus = ConnectionStatus.DISCONNECTED,
+                    unifiedConnectionState = AdbUnifiedState.DISCONNECTED,
                     connectedTvIp = "",
                     connectedTvName = "",
                     deviceBanner = "",
@@ -3324,7 +3409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (it.moveToFirst()) it.getLong(0) else 0L
         } ?: 0L
 
-    // --- DEDICATED 6TH TAB: OFFICIAL CLEANYOURTV ONLY HELPERS ---
+    // --- DEDICATED 6TH TAB: CLEAN YOUR TV 0.5.0-BETA1 FULL CONTROLLER ---
 
     fun refreshWifiAndScanForCleanYourTv() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -3344,14 +3429,543 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateCleanTvDraft(
+        markUnsaved: Boolean = true,
+        transform: (CleanTvDraftConfig) -> CleanTvDraftConfig
+    ) {
+        val current = _uiState.value.cleanYourTvState.draft
+        val next = cleanYourTvDraftStore.sanitize(transform(current)).let { updated ->
+            if (markUnsaved) updated.copy(hasUnsavedChanges = true) else updated
+        }
+        cleanYourTvDraftStore.saveDraft(next)
+        _uiState.update { s ->
+            s.copy(cleanYourTvState = s.cleanYourTvState.copy(draft = next))
+        }
+    }
+
+    fun addCleanTvDockApp(packageName: String) {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isBlank()) return
+        val current = _uiState.value.cleanYourTvState.draft.dockPackages
+        if (cleanPkg in current || current.size >= CleanTvDraftConfig.MAX_DOCK_APPS) {
+            showBanner("Dock is full (4/4). Remove an app first.", isError = false)
+            return
+        }
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            d.copy(dockPackages = (d.dockPackages + cleanPkg).distinct().take(CleanTvDraftConfig.MAX_DOCK_APPS))
+        }
+    }
+
+    fun removeCleanTvDockApp(packageName: String) {
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            d.copy(dockPackages = d.dockPackages.filterNot { it == packageName })
+        }
+    }
+
+    fun moveCleanTvDockApp(packageName: String, moveUp: Boolean) {
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            val list = d.dockPackages.toMutableList()
+            val idx = list.indexOf(packageName)
+            if (idx < 0) return@updateCleanTvDraft d
+            val targetIdx = if (moveUp) idx - 1 else idx + 1
+            if (targetIdx !in list.indices) return@updateCleanTvDraft d
+            val item = list.removeAt(idx)
+            list.add(targetIdx, item)
+            d.copy(dockPackages = list)
+        }
+    }
+
+    fun toggleCleanTvHiddenApp(packageName: String) {
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            val next = if (packageName in d.hiddenPackages) d.hiddenPackages - packageName else d.hiddenPackages + packageName
+            d.copy(hiddenPackages = next)
+        }
+    }
+
+    fun setCleanTvCustomAppName(packageName: String, customName: String) {
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            val next = d.customAppNames.toMutableMap()
+            val trimmed = customName.trim()
+            if (trimmed.isEmpty()) next.remove(packageName) else next[packageName] = trimmed
+            d.copy(customAppNames = next)
+        }
+    }
+
+    fun toggleCleanTvModule(moduleId: String, enabled: Boolean) {
+        updateCleanTvDraft(markUnsaved = true) { d ->
+            val next = d.enabledModules.toMutableMap()
+            next[moduleId] = enabled
+            d.copy(enabledModules = next)
+        }
+    }
+
+    fun setCleanTvActiveHomeMode(mode: CleanTvActiveHomeMode) {
+        updateCleanTvDraft(markUnsaved = false) { d -> d.copy(activeHomeMode = mode) }
+        if (!adbClient.isConnected) {
+            showBanner("Saved preference. Connect to TV to switch active home screen.", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(unifiedConnectionState = AdbUnifiedState.WORKING_INSTALLING) }
+            if (mode == CleanTvActiveHomeMode.STOCK_TV_HOME) {
+                debloatEngine.restoreStockLauncher(_uiState.value.cleanYourTvState.pipeline.detectedStockLauncher, ::appendLog)
+                adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
+                showBanner("Switched to the TV's own home screen. CleanYourTV stays installed.", isError = false)
+            } else {
+                val pkg = _uiState.value.cleanYourTvState.pipeline.resolvedLauncherPackage
+                    .ifBlank { _uiState.value.activeLauncherPackage ?: CleanTvDraftConfig.BUNDLED_HOME_PACKAGE }
+                launcherInstaller.applyAuthoritativeHomeRole(pkg, null) { tag, msg, isErr, code ->
+                    appendLog(tag, msg, isErr, code)
+                }
+                adbClient.runResilientCleanCommand("am start -n $pkg/.MainActivity", fallbackCommand = "input keyevent ${AdbKeyEvents.KEYCODE_HOME}", nonCritical = true)
+                showBanner("Switched active home screen to Make it yours ($pkg).", isError = false)
+            }
+            _uiState.update {
+                it.copy(
+                    unifiedConnectionState = if (adbClient.isConnected) AdbUnifiedState.CONNECTED_READY else AdbUnifiedState.DISCONNECTED
+                )
+            }
+        }
+    }
+
+    fun sendCleanTvLookToTv() {
+        val currentDraft = _uiState.value.cleanYourTvState.draft
+        if (!adbClient.isConnected) {
+            showBanner("Draft saved locally. Connect your TV on Wi-Fi to send this look.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            cleanYourTvDraftStore.saveEarlierLookSnapshot(currentDraft)
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = AdbUnifiedState.WORKING_INSTALLING,
+                    cleanYourTvState = s.cleanYourTvState.copy(isSendingLook = true, hasEarlierLookBackup = true)
+                )
+            }
+            val activePkg = _uiState.value.cleanYourTvState.pipeline.resolvedLauncherPackage
+                .ifBlank { _uiState.value.activeLauncherPackage ?: CleanTvDraftConfig.BUNDLED_HOME_PACKAGE }
+            val outcome = cleanYourTvPipelineRunner.pushDraftLookOnly(
+                draft = currentDraft,
+                activeLauncherPkg = activePkg
+            ) { tag, msg, isErr, code -> appendLog(tag, msg, isErr, code) }
+
+            val now = System.currentTimeMillis()
+            val updatedDraft = if (outcome.isSuccess) {
+                currentDraft.copy(hasUnsavedChanges = false, lastSyncedEpochMs = now, lastCheckedEpochMs = now)
+            } else {
+                currentDraft
+            }
+            cleanYourTvDraftStore.saveDraft(updatedDraft)
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = if (adbClient.isConnected) AdbUnifiedState.CONNECTED_READY else AdbUnifiedState.DISCONNECTED,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        draft = updatedDraft,
+                        isSendingLook = false,
+                        hasEarlierLookBackup = cleanYourTvDraftStore.hasEarlierLookSnapshot()
+                    ),
+                    statusBanner = outcome.getOrElse { it.message ?: "Failed to send look to TV." },
+                    isStatusError = outcome.isFailure
+                )
+            }
+        }
+    }
+
+    fun putBackEarlierCleanTvLook() {
+        val earlier = cleanYourTvDraftStore.loadEarlierLookSnapshot()
+        if (earlier == null) {
+            showBanner("No earlier look snapshot saved yet.", isError = false)
+            return
+        }
+        val restored = earlier.copy(hasUnsavedChanges = true)
+        cleanYourTvDraftStore.saveDraft(restored)
+        _uiState.update { s ->
+            s.copy(
+                cleanYourTvState = s.cleanYourTvState.copy(draft = restored),
+                statusBanner = "Restored earlier look into draft. Tap Send to TV to apply.",
+                isStatusError = false
+            )
+        }
+    }
+
+    fun startCleanYourTvSeventeenStepSetup() {
+        if (_uiState.value.cleanYourTvState.pipeline.isRunning) return
+        cleanTvInstallJob?.cancel()
+
+        cleanTvInstallJob = viewModelScope.launch {
+            val currentUi = _uiState.value
+            val savedFallback = runCatching { tvRepository.savedTvs.first().firstOrNull() }.getOrNull()
+            val tvIp = currentUi.connectedTvIp.ifBlank { savedFallback?.ipAddress.orEmpty() }
+            val tvPort = if (currentUi.connectedTvIp.isNotBlank()) currentUi.connectedTvPort else (savedFallback?.port ?: 5555)
+            val tvName = currentUi.connectedTvName.ifBlank { savedFallback?.friendlyName ?: "Android TV" }
+
+            if (tvIp.isBlank()) {
+                showBanner("Connect to a TV on the same Wi-Fi first before starting setup.", isError = true)
+                return@launch
+            }
+
+            cleanYourTvDraftStore.saveEarlierLookSnapshot(currentUi.cleanYourTvState.draft)
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = AdbUnifiedState.WORKING_INSTALLING,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        hasEarlierLookBackup = true,
+                        pipeline = CleanTvInstallPipelineState(
+                            isActive = true,
+                            isRunning = true,
+                            deviceName = tvName,
+                            overallPercent = 2,
+                            tvCurtainHeadline = "Connecting & creating safety restore point...",
+                            tvCurtainPercent = 2,
+                            steps = CleanTvInstallPipelineState.defaultSeventeenSteps(),
+                            commands = CleanTvInstallPipelineState.defaultElevenCommands()
+                        )
+                    )
+                )
+            }
+
+            if (!adbClient.isConnected) {
+                val rec = adbClient.connect(tvIp, tvPort) {}
+                if (rec !is AdbConnectResult.Connected) {
+                    val isDebugOff = rec is AdbConnectResult.DebuggingOff
+                    val err = when (rec) {
+                        is AdbConnectResult.DebuggingOff -> rec.reason
+                        is AdbConnectResult.AwaitingTvApproval -> rec.message
+                        is AdbConnectResult.Failed -> rec.reason
+                        else -> "Could not reach $tvIp:$tvPort."
+                    }
+                    _uiState.update { s ->
+                        s.copy(
+                            connectionStatus = ConnectionStatus.DISCONNECTED,
+                            unifiedConnectionState = if (isDebugOff) AdbUnifiedState.DEBUGGING_OFF else AdbUnifiedState.DISCONNECTED,
+                            cleanYourTvState = s.cleanYourTvState.copy(
+                                pipeline = s.cleanYourTvState.pipeline.copy(
+                                    isRunning = false,
+                                    errorMessage = err,
+                                    tvCurtainHeadline = "Connection needed"
+                                )
+                            ),
+                            statusBanner = err,
+                            isStatusError = true
+                        )
+                    }
+                    return@launch
+                }
+                _uiState.update { s ->
+                    s.copy(
+                        connectionStatus = ConnectionStatus.CONNECTED,
+                        connectedTvIp = tvIp,
+                        connectedTvPort = tvPort,
+                        connectedTvName = tvName
+                    )
+                }
+            }
+
+            val outcome = cleanYourTvPipelineRunner.runSeventeenStepPipeline(
+                tvIp = tvIp,
+                tvPort = tvPort,
+                tvName = tvName,
+                brand = _uiState.value.selectedBrand,
+                draft = _uiState.value.cleanYourTvState.draft,
+                themeConfig = themeConfig.value,
+                localApkUri = selectedLocalLauncherApkUri,
+                reconnectIfNeeded = {
+                    val rec = adbClient.connect(tvIp, tvPort) {}
+                    rec is AdbConnectResult.Connected
+                },
+                onStateUpdate = { reducer ->
+                    _uiState.update { s ->
+                        s.copy(cleanYourTvState = s.cleanYourTvState.copy(pipeline = reducer(s.cleanYourTvState.pipeline)))
+                    }
+                },
+                onLog = { tag, msg, isErr, code -> appendLog(tag, msg, isErr, code) }
+            )
+
+            val now = System.currentTimeMillis()
+            val updatedDraft = if (outcome.success) {
+                _uiState.value.cleanYourTvState.draft.copy(
+                    hasUnsavedChanges = false,
+                    lastSyncedEpochMs = now,
+                    lastCheckedEpochMs = now
+                )
+            } else {
+                _uiState.value.cleanYourTvState.draft
+            }
+            cleanYourTvDraftStore.saveDraft(updatedDraft)
+
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = if (adbClient.isConnected) AdbUnifiedState.CONNECTED_READY else AdbUnifiedState.DISCONNECTED,
+                    activeLauncherPackage = if (outcome.success) outcome.resolvedLauncherPackage else s.activeLauncherPackage,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        draft = updatedDraft,
+                        pipeline = s.cleanYourTvState.pipeline.copy(
+                            isRunning = false,
+                            isComplete = outcome.success,
+                            overallPercent = if (outcome.success) 100 else s.cleanYourTvState.pipeline.overallPercent,
+                            tvCurtainPercent = if (outcome.success) 100 else s.cleanYourTvState.pipeline.tvCurtainPercent,
+                            errorMessage = if (outcome.success) null else outcome.message,
+                            completionMessage = if (outcome.success) outcome.message else null,
+                            completedBuzzEventId = if (outcome.success) System.currentTimeMillis() else s.cleanYourTvState.pipeline.completedBuzzEventId
+                        )
+                    ),
+                    statusBanner = outcome.message,
+                    isStatusError = !outcome.success
+                )
+            }
+            if (outcome.success) {
+                refreshTvApps()
+                refreshInstalledLaunchers()
+                refreshCleanYourTvDisabledApps()
+            }
+        }
+    }
+
+    fun stopAndUndoCleanYourTvSetup() {
+        cleanTvInstallJob?.cancel()
+        viewModelScope.launch {
+            val pipe = _uiState.value.cleanYourTvState.pipeline
+            val tvIp = _uiState.value.connectedTvIp
+            val tvPort = _uiState.value.connectedTvPort
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = AdbUnifiedState.WORKING_INSTALLING,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        pipeline = s.cleanYourTvState.pipeline.copy(
+                            isRunning = false,
+                            isRollingBack = true,
+                            tvCurtainHeadline = "Restoring your TV from RESTORE POINT...",
+                            errorMessage = null
+                        )
+                    )
+                )
+            }
+            val rolledBack = cleanYourTvPipelineRunner.executeAtomicRollback(
+                detectedStockLauncher = pipe.detectedStockLauncher,
+                reconnectIfNeeded = {
+                    if (tvIp.isNotBlank()) adbClient.connect(tvIp, tvPort) {} is AdbConnectResult.Connected else false
+                }
+            ) { tag, msg, isErr, code -> appendLog(tag, msg, isErr, code) }
+
+            val snapId = pipe.restorePointSnapshotId
+            if (rolledBack && snapId != null) {
+                val snap = runCatching { tvRepository.restoreSnapshots.first().firstOrNull { it.id == snapId } }.getOrNull()
+                if (snap != null) {
+                    backupRestoreService.restoreFromSnapshot(
+                        tvIp = tvIp,
+                        snapshot = snap,
+                        onProgress = { _, _ -> },
+                        onLog = { cmd, out, isErr -> appendLog(cmd, out, isErr) }
+                    )
+                }
+            }
+            _uiState.update { s ->
+                s.copy(
+                    unifiedConnectionState = if (adbClient.isConnected) AdbUnifiedState.CONNECTED_READY else AdbUnifiedState.DISCONNECTED,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        pipeline = s.cleanYourTvState.pipeline.copy(
+                            isRollingBack = false,
+                            isAborted = true,
+                            safetyTimerArmed = false,
+                            tvCurtainHeadline = if (rolledBack) "Reverted cleanly to stock TV home." else "Reconnect TV to finish restore.",
+                            completionMessage = if (rolledBack) "Stopped and restored everything from your RESTORE POINT." else null,
+                            errorMessage = if (rolledBack) null else "TV unreachable during rollback — use Restore point after reconnecting."
+                        )
+                    ),
+                    statusBanner = if (rolledBack) "Stopped and undone safely from RESTORE POINT." else "TV unreachable — reconnect and tap Restore point.",
+                    isStatusError = !rolledBack
+                )
+            }
+        }
+    }
+
+    fun dismissCleanYourTvPipelineScreen() {
+        if (_uiState.value.cleanYourTvState.pipeline.isRunning || _uiState.value.cleanYourTvState.pipeline.isRollingBack) return
+        _uiState.update { s ->
+            s.copy(cleanYourTvState = s.cleanYourTvState.copy(pipeline = s.cleanYourTvState.pipeline.copy(isActive = false)))
+        }
+    }
+
+    fun scanCleanYourTvLeftovers() {
+        if (!adbClient.isConnected) {
+            showBanner("Connect to your TV first to scan for leftovers.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(cleanYourTvState = s.cleanYourTvState.copy(isScanningLeftovers = true, leftoverStatusText = "Scanning TV staging folders..."))
+            }
+            val found = cleanYourTvPipelineRunner.scanForLeftovers()
+            _uiState.update { s ->
+                s.copy(
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        isScanningLeftovers = false,
+                        leftovers = found,
+                        leftoverStatusText = if (found.isEmpty()) "All clean — no leftover files or helper overlays found." else "Found ${found.size} leftover item(s) ready to remove."
+                    )
+                )
+            }
+        }
+    }
+
+    fun cleanCleanYourTvLeftovers() {
+        val items = _uiState.value.cleanYourTvState.leftovers
+        if (items.isEmpty() || !adbClient.isConnected) return
+        viewModelScope.launch {
+            _uiState.update { s -> s.copy(cleanYourTvState = s.cleanYourTvState.copy(isScanningLeftovers = true)) }
+            val removed = cleanYourTvPipelineRunner.cleanLeftovers(items)
+            val remaining = cleanYourTvPipelineRunner.scanForLeftovers()
+            _uiState.update { s ->
+                s.copy(
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        isScanningLeftovers = false,
+                        leftovers = remaining,
+                        leftoverStatusText = "Cleaned $removed leftover item(s)."
+                    ),
+                    statusBanner = "Cleaned $removed leftover item(s) on TV.",
+                    isStatusError = false
+                )
+            }
+        }
+    }
+
+    fun refreshCleanYourTvDisabledApps() {
+        if (!adbClient.isConnected) return
+        viewModelScope.launch {
+            val disabled = cleanYourTvPipelineRunner.readDisabledPackages()
+            _uiState.update { s ->
+                s.copy(cleanYourTvState = s.cleanYourTvState.copy(switchedOffApps = disabled))
+            }
+        }
+    }
+
+    fun reEnableCleanYourTvApp(packageName: String) {
+        if (!adbClient.isConnected) {
+            showBanner("Connect to your TV first to put apps back.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            val res = adbClient.shellWithExitCode("pm enable $packageName")
+            appendLog("pm enable $packageName", res.output.ifBlank { "enabled" }, !res.success, res.exitCode)
+            refreshCleanYourTvDisabledApps()
+            refreshTvApps()
+            showBanner(if (res.success) "Put $packageName back on TV." else "Could not re-enable $packageName.", isError = !res.success)
+        }
+    }
+
+    fun createCleanYourTvRestorePointNow() {
+        if (!adbClient.isConnected) {
+            showBanner("Connect to your TV first to save a Restore point.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            val ip = _uiState.value.connectedTvIp
+            val name = _uiState.value.connectedTvName.ifBlank { "Android TV" }
+            val id = runCatching {
+                debloatEngine.createPreFlightSnapshot(ip, name, _uiState.value.selectedBrand, emptyList()) { cmd, out, isErr ->
+                    appendLog(cmd, out, isErr)
+                }
+            }.getOrNull()
+            showBanner(
+                if (id != null) "Saved Restore point #$id for $name." else "Could not create Restore point.",
+                isError = id == null
+            )
+        }
+    }
+
+    fun checkCleanYourTvUpdates() {
+        viewModelScope.launch {
+            _uiState.update { s ->
+                s.copy(cleanYourTvState = s.cleanYourTvState.copy(isCheckingUpdates = true, updateCheckSummary = "Checking GitHub releases..."))
+            }
+            val info = withContext(Dispatchers.IO) {
+                launcherInstaller.inspectRepository(CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL) { tag, msg, isErr, code ->
+                    appendLog(tag, msg, isErr, code)
+                }
+            }
+            _uiState.update { s ->
+                s.copy(
+                    repoInspection = info,
+                    cleanYourTvState = s.cleanYourTvState.copy(
+                        isCheckingUpdates = false,
+                        updateCheckSummary = "Installed: ${CleanTvDraftConfig.APP_VERSION_LABEL} • ${info.summary}"
+                    )
+                )
+            }
+        }
+    }
+
+    fun buildCleanYourTvDiagnosticReport(): String {
+        val st = _uiState.value
+        val draft = st.cleanYourTvState.draft
+        val report = buildString {
+            appendLine("Clean Your TV Diagnostic Report (${CleanTvDraftConfig.APP_VERSION_LABEL})")
+            appendLine("Unified State: ${st.unifiedConnectionState.label}")
+            appendLine("Device: ${st.connectedTvName.ifBlank { "None" }} (${st.connectedTvIp}:${st.connectedTvPort})")
+            appendLine("Brand: ${st.selectedBrand.displayName}")
+            appendLine("Local Wi-Fi: ${st.localWifiIp} (connected=${st.isWifiConnected})")
+            appendLine("Bundled Home: ${CleanTvDraftConfig.BUNDLED_HOME_FINGERPRINT}")
+            appendLine("Phone Key: ${st.adbKeyFingerprint.ifBlank { "pending" }}")
+            appendLine("Look: style=${draft.stylePreset.id}, cols=${draft.appsInRow}, wallpaper=${draft.wallpaperPreset.id}, dock=${draft.dockPackages.size}/4")
+            appendLine("Switched Off Count: ${st.cleanYourTvState.switchedOffApps.size}")
+            appendLine("Recent ADB Logs:")
+            st.adbLogs.take(12).forEach { log ->
+                appendLine("  [${log.timestamp}] ${log.command} -> ${log.output.take(120)}")
+            }
+        }
+        _uiState.update { s -> s.copy(cleanYourTvState = s.cleanYourTvState.copy(lastReportPreview = report)) }
+        return report
+    }
+
+    fun resetCleanYourTvPhoneKey() {
+        viewModelScope.launch(Dispatchers.IO) {
+            adbClient.disconnect()
+            val freshFp = adbCrypto.resetKeyPair()
+            _uiState.update { s ->
+                s.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                    unifiedConnectionState = AdbUnifiedState.DISCONNECTED,
+                    adbKeyFingerprint = freshFp,
+                    statusBanner = "Phone ADB key reset. Approve the new key prompt on your TV next time you connect.",
+                    isStatusError = false
+                )
+            }
+            appendLog("Reset Phone Key", "Generated fresh RSA-2048 keypair ($freshFp)", exitCode = 0)
+        }
+    }
+
+    fun deleteEverythingCleanYourTv() {
+        cleanTvInstallJob?.cancel()
+        viewModelScope.launch(Dispatchers.IO) {
+            adbClient.disconnect()
+            cleanYourTvDraftStore.clearAll()
+            val allSnaps = runCatching { tvRepository.restoreSnapshots.first() }.getOrDefault(emptyList())
+            allSnaps.forEach { runCatching { tvRepository.deleteSnapshot(it.id) } }
+            val allTvs = runCatching { tvRepository.savedTvs.first() }.getOrDefault(emptyList())
+            allTvs.forEach { runCatching { tvRepository.removeTv(it.ipAddress) } }
+            val freshFp = adbCrypto.resetKeyPair()
+            _uiState.update { s ->
+                s.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                    unifiedConnectionState = AdbUnifiedState.DISCONNECTED,
+                    connectedTvIp = "",
+                    connectedTvName = "",
+                    deviceBanner = "",
+                    adbKeyFingerprint = freshFp,
+                    adbLogs = emptyList(),
+                    cleanYourTvState = CleanYourTvHubState(
+                        draft = CleanTvDraftConfig(),
+                        pipeline = CleanTvInstallPipelineState()
+                    ),
+                    statusBanner = "Deleted all TV records, restore points, diagnostics logs, and reset phone key.",
+                    isStatusError = false
+                )
+            }
+        }
+    }
+
     fun runOfficialCleanYourTvOnly() {
-        startAllCleanCleanYourTv(
-            repoUrlOverride = CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL,
-            allowUninstallOnSignatureConflict = false,
-            forceBuiltInMyTvLauncher = false,
-            directMyTvLauncherOnly = false,
-            installMode = LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
-        )
+        startCleanYourTvSeventeenStepSetup()
     }
 
     fun restoreEverythingForCleanYourTvTab() {
@@ -3362,7 +3976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 undoEverythingRestore(latestSnapshot)
             } else {
                 _uiState.update { it.copy(isBusy = true, busyMessage = "Putting your TV back to stock...", busyProgress = 0.35f) }
-                debloatEngine.restoreStockLauncher(_uiState.value.allCleanState.detectedStockLauncher, ::appendLog)
+                debloatEngine.restoreStockLauncher(_uiState.value.cleanYourTvState.pipeline.detectedStockLauncher, ::appendLog)
                 restoreAllDisabledApps()
                 _uiState.update {
                     it.copy(
@@ -3379,10 +3993,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        connectJob?.cancel()
         discoveryJob?.cancel()
         liveMirrorJob?.cancel()
         allCleanJob?.cancel()
+        cleanTvInstallJob?.cancel()
         watchdogJob?.cancel()
+        adbClient.onTransportLost = null
         wifiCallback?.let { cb ->
             runCatching {
                 val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

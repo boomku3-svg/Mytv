@@ -748,6 +748,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                         CleanYourTvTabScreen(
                                             uiState = uiState,
                                             savedTvs = savedTvs,
+                                            snapshots = snapshots,
                                             onRefreshWifiAndScan = viewModel::refreshWifiAndScanForCleanYourTv,
                                             onConnectTv = { ip, port, name -> viewModel.connectToTv(ip, port, name) },
                                             onSelectBrand = viewModel::selectBrand,
@@ -755,8 +756,30 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onInspectOfficialGitHub = {
                                                 viewModel.inspectGitHubRepo(CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL)
                                             },
-                                            onRunOfficialCleanYourTvOnly = viewModel::runOfficialCleanYourTvOnly,
-                                            onPutEverythingBack = viewModel::restoreEverythingForCleanYourTvTab
+                                            onUpdateCleanTvDraft = { transform -> viewModel.updateCleanTvDraft(transform = transform) },
+                                            onAddDockApp = viewModel::addCleanTvDockApp,
+                                            onRemoveDockApp = viewModel::removeCleanTvDockApp,
+                                            onMoveDockApp = viewModel::moveCleanTvDockApp,
+                                            onToggleHiddenApp = viewModel::toggleCleanTvHiddenApp,
+                                            onRenameApp = viewModel::setCleanTvCustomAppName,
+                                            onToggleModule = viewModel::toggleCleanTvModule,
+                                            onSetActiveHomeMode = viewModel::setCleanTvActiveHomeMode,
+                                            onSendLookToTv = viewModel::sendCleanTvLookToTv,
+                                            onPutBackEarlierLook = viewModel::putBackEarlierCleanTvLook,
+                                            onStartSeventeenStepSetup = viewModel::startCleanYourTvSeventeenStepSetup,
+                                            onStopAndUndoSetup = viewModel::stopAndUndoCleanYourTvSetup,
+                                            onDismissPipelineScreen = viewModel::dismissCleanYourTvPipelineScreen,
+                                            onCreateRestorePoint = viewModel::createCleanYourTvRestorePointNow,
+                                            onRestoreSnapshot = viewModel::undoEverythingRestore,
+                                            onPutEverythingBack = viewModel::restoreEverythingForCleanYourTvTab,
+                                            onScanLeftovers = viewModel::scanCleanYourTvLeftovers,
+                                            onCleanLeftovers = viewModel::cleanCleanYourTvLeftovers,
+                                            onRefreshDisabledApps = viewModel::refreshCleanYourTvDisabledApps,
+                                            onReEnableApp = viewModel::reEnableCleanYourTvApp,
+                                            onCheckUpdates = viewModel::checkCleanYourTvUpdates,
+                                            onBuildDiagnosticReport = viewModel::buildCleanYourTvDiagnosticReport,
+                                            onResetPhoneKey = viewModel::resetCleanYourTvPhoneKey,
+                                            onDeleteEverything = viewModel::deleteEverythingCleanYourTv
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}
