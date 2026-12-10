@@ -57,7 +57,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.ai.getFirebaseInitStatus
 import com.example.data.local.SavedTvEntity
 import com.example.data.model.ThemeAndLauncherConfig
@@ -83,11 +85,12 @@ fun FloatingPillBottomNav(
     modifier: Modifier = Modifier
 ) {
     val extended = LocalMyTvColors.current
+    val compactSix = tabs.size >= 6
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (compactSix) 10.dp else 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -98,12 +101,12 @@ fun FloatingPillBottomNav(
                 color = if (extended.isCartoon) extended.glowStart.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
             ),
             shadowElevation = 12.dp,
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth()
+            modifier = Modifier.widthIn(max = if (compactSix) 520.dp else 460.dp).fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = if (compactSix) 4.dp else 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -141,7 +144,7 @@ fun FloatingPillBottomNav(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(if (selected) 30.dp else 26.dp)
+                                    .size(if (selected) 28.dp else 24.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent),
                                 contentAlignment = Alignment.Center
@@ -150,15 +153,16 @@ fun FloatingPillBottomNav(
                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                     contentDescription = tab.label,
                                     tint = tintColor,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(if (compactSix) 18.dp else 20.dp)
                                 )
                             }
                             Text(
                                 text = tab.label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = if (compactSix) MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp) else MaterialTheme.typography.labelSmall,
                                 color = tintColor,
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

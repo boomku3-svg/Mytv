@@ -3324,6 +3324,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (it.moveToFirst()) it.getLong(0) else 0L
         } ?: 0L
 
+    // --- DEDICATED 6TH TAB: OFFICIAL CLEANYOURTV ONLY HELPERS ---
+
+    fun refreshWifiAndScanForCleanYourTv() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (posture, onWifi, localIpLabel) = connectionManager.detectNetworkPosture()
+            _uiState.update {
+                it.copy(
+                    networkPosture = posture,
+                    isWifiConnected = onWifi,
+                    localWifiIp = localIpLabel
+                )
+            }
+            if (onWifi && !adbClient.isConnected) {
+                withContext(Dispatchers.Main) {
+                    startDiscovery(autoConnect = false)
+                }
+            }
+        }
+    }
+
+    fun runOfficialCleanYourTvOnly() {
+        startAllCleanCleanYourTv(
+            repoUrlOverride = CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL,
+            allowUninstallOnSignatureConflict = false,
+            forceBuiltInMyTvLauncher = false,
+            directMyTvLauncherOnly = false,
+            installMode = LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
+        )
+    }
+
+    fun restoreEverythingForCleanYourTvTab() {
+        if (!ensureConnected()) return
+        viewModelScope.launch {
+            val latestSnapshot = runCatching { tvRepository.restoreSnapshots.first().firstOrNull() }.getOrNull()
+            if (latestSnapshot != null) {
+                undoEverythingRestore(latestSnapshot)
+            } else {
+                _uiState.update { it.copy(isBusy = true, busyMessage = "Putting your TV back to stock...", busyProgress = 0.35f) }
+                debloatEngine.restoreStockLauncher(_uiState.value.allCleanState.detectedStockLauncher, ::appendLog)
+                restoreAllDisabledApps()
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        busyMessage = "",
+                        busyProgress = 0f,
+                        statusBanner = "Restored stock TV home and re-enabled disabled packages.",
+                        isStatusError = false
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         discoveryJob?.cancel()

@@ -40,12 +40,14 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SettingsRemote
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,7 +106,9 @@ import com.example.ui.components.SecurityShield108AuditSheet
 import com.example.ui.components.TermsAndSubscriptionModal
 import com.example.ui.i18n.AppStringsCatalog
 import com.example.ui.i18n.LocalAppStrings
+import com.example.adb.CleanYourTvEngine
 import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.CleanYourTvTabScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DebloatScreen
 import com.example.ui.screens.RemoteScreen
@@ -122,6 +126,7 @@ private const val ROUTE_DEBLOAT = "debloat"
 private const val ROUTE_THEMES = "themes"
 private const val ROUTE_REMOTE = "remote"
 private const val ROUTE_TOOLS = "tools"
+private const val ROUTE_CLEANYOURTV = "cleanyourtv"
 private const val ROUTE_SETUP_GUIDE = "setup_guide"
 private const val ROUTE_AI_ASSISTANT = "ai_assistant"
 
@@ -246,7 +251,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
             PillNavTab(ROUTE_DEBLOAT, strings.tabClean, Icons.Filled.CleaningServices, Icons.Outlined.CleaningServices),
             PillNavTab(ROUTE_THEMES, strings.tabLooks, Icons.Filled.GridView, Icons.Outlined.GridView),
             PillNavTab(ROUTE_REMOTE, strings.tabRemote, Icons.Filled.SettingsRemote, Icons.Outlined.SettingsRemote),
-            PillNavTab(ROUTE_TOOLS, strings.tabTools, Icons.Filled.Build, Icons.Outlined.Build)
+            PillNavTab(ROUTE_TOOLS, strings.tabTools, Icons.Filled.Build, Icons.Outlined.Build),
+            PillNavTab(ROUTE_CLEANYOURTV, "CleanTV", Icons.Filled.Tv, Icons.Outlined.Tv)
         )
     }
 
@@ -736,6 +742,21 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onInspectHardwareAndWidevine = viewModel::inspectFullHardwareAndWidevine,
                                             onRefreshLogcatErrors = viewModel::refreshLiveLogcatErrors,
                                             onRunPowerCommand = viewModel::runPowerMenuCommand
+                                        )
+                                    }
+                                    composable(ROUTE_CLEANYOURTV) {
+                                        CleanYourTvTabScreen(
+                                            uiState = uiState,
+                                            savedTvs = savedTvs,
+                                            onRefreshWifiAndScan = viewModel::refreshWifiAndScanForCleanYourTv,
+                                            onConnectTv = { ip, port, name -> viewModel.connectToTv(ip, port, name) },
+                                            onSelectBrand = viewModel::selectBrand,
+                                            onSelectLocalCleanYourTvApk = viewModel::selectLocalLauncherApk,
+                                            onInspectOfficialGitHub = {
+                                                viewModel.inspectGitHubRepo(CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL)
+                                            },
+                                            onRunOfficialCleanYourTvOnly = viewModel::runOfficialCleanYourTvOnly,
+                                            onPutEverythingBack = viewModel::restoreEverythingForCleanYourTvTab
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}
