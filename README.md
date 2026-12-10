@@ -5,14 +5,23 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/boomku3-svg/Mytv/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Latest%20APK-F59E0B?style=for-the-badge&logo=android&logoColor=000000" alt="Download Latest APK" />
+  </a>
   <img src="https://img.shields.io/badge/Platform-Android%20%26%20Android%20TV-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Platform Android & Android TV" />
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin Jetpack Compose" />
   <img src="https://img.shields.io/badge/Min%20SDK-24%20(Android%207.0)-0EA5E9?style=for-the-badge" alt="Min SDK 24" />
-  <img src="https://img.shields.io/badge/Target%20SDK-36-F59E0B?style=for-the-badge" alt="Target SDK 36" />
   <img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License" />
 </p>
 
 **Rescue MyTV** is a dual-mode Android phone controller and lightweight 60fps Android TV launcher built with Kotlin and Jetpack Compose. Without needing a laptop, USB cables, or PC ADB setup, it connects directly to your Android TV or Google TV over local Wi-Fi (or mobile hotspot) to remove bloatware and ad services safely, apply ad-free Private DNS, sideload APKs/FOSS TV apps, control your TV remotely, and install a clean, ad-free Apple TV / CleanOS Ultra 3D / CleanYourTV home screen with automatic pre-change restore points and safety rollback timers.
+
+## Download & Install (Android Phone)
+
+1. Open the **[Latest Releases Page](https://github.com/boomku3-svg/Mytv/releases/latest)**.
+2. Tap **`RescueMyTV-release.apk`** (compact signed APK) to download it to your Android phone.
+3. Open the downloaded `.apk` file and allow **"Install unknown apps"** if prompted.
+4. Launch **Rescue MyTV**, connect to your Android TV over the same Wi-Fi, and follow the [How to Use](#how-to-use-step-by-step-guide) steps below.
 
 ---
 
@@ -142,8 +151,8 @@ Choose whichever workflow fits your needs:
 ### Build Commands
 ```bash
 # Clone the repository
-git clone https://github.com/<your-username>/rescue-mytv.git
-cd rescue-mytv
+git clone https://github.com/boomku3-svg/Mytv.git
+cd Mytv
 
 # Build Debug APK
 ./gradlew :app:assembleDebug

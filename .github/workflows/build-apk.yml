@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -67,16 +70,37 @@ jobs:
       - name: Build My TV Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
+      - name: Prepare release APK filenames
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk RescueMyTV-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk RescueMyTV-debug.apk
+
       - name: Upload Compact Small Release APK
         uses: actions/upload-artifact@v4
         with:
           name: MyTV-Small-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: RescueMyTV-release.apk
           if-no-files-found: error
 
       - name: Upload My TV Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MyTV-Debug-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: RescueMyTV-debug.apk
           if-no-files-found: error
+
+      - name: Publish Public GitHub Release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Rescue MyTV — Latest APK
+          body: |
+            ## Download & Install Rescue MyTV
+            - **Recommended (Compact Signed APK)**: Download **`RescueMyTV-release.apk`** below and install it on your Android phone.
+            - **Debug Build**: Download **`RescueMyTV-debug.apk`** if testing debug logs.
+
+            See the full [README](https://github.com/boomku3-svg/Mytv#readme) for step-by-step Android TV Wi-Fi ADB setup instructions.
+          make_latest: true
+          files: |
+            RescueMyTV-release.apk
+            RescueMyTV-debug.apk
