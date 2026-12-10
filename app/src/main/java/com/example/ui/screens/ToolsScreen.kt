@@ -84,7 +84,9 @@ import com.example.ui.components.AddonsHubCard
 import com.example.ui.components.CartoonPopCard
 import com.example.ui.components.CinemaDisplayAndAudioStudioSection
 import com.example.ui.components.HardwareWidevineAndPowerLabSection
+import com.example.ui.components.HundredPlusFeaturesHubCard
 import com.example.ui.components.NetworkAndWakeOnLanStudioSection
+import com.example.ui.components.PowerFeatureSpec
 import com.example.ui.components.TvFileAndUsbExplorerSection
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalMyTvColors
@@ -145,7 +147,8 @@ fun ToolsScreen(
     onSendFloatingToast: (String, String) -> Unit = { _, _ -> },
     onInspectHardwareAndWidevine: () -> Unit = {},
     onRefreshLogcatErrors: () -> Unit = {},
-    onRunPowerCommand: (String) -> Unit = {}
+    onRunPowerCommand: (String) -> Unit = {},
+    onExecutePowerFeature: (PowerFeatureSpec) -> Unit = {}
 ) {
     val extended = LocalMyTvColors.current
     // 0 = All Clean & Apps, 1 = Display & Audio, 2 = Files & USB, 3 = Network & Toast, 4 = Hardware & Power
@@ -272,7 +275,8 @@ fun ToolsScreen(
                     1 to "Display & Audio",
                     2 to "Files & USB",
                     3 to "Network & Toast",
-                    4 to "Hardware & Power"
+                    4 to "Hardware & Power",
+                    5 to "100+ Features (112)"
                 ).forEach { (idx, title) ->
                     FilterChip(
                         selected = selectedStudioSubTab == idx,
@@ -332,6 +336,14 @@ fun ToolsScreen(
                     onInspectHardwareAndWidevine = onInspectHardwareAndWidevine,
                     onRefreshLogcatErrors = onRefreshLogcatErrors,
                     onRunPowerCommand = onRunPowerCommand
+                )
+            }
+        } else if (selectedStudioSubTab == 5) {
+            item {
+                HundredPlusFeaturesHubCard(
+                    selectedAiModel = uiState.selectedAiModel,
+                    lastExecutedOutput = uiState.lastPowerFeatureOutput,
+                    onExecuteFeature = onExecutePowerFeature
                 )
             }
         }

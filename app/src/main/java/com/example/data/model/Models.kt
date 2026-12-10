@@ -364,12 +364,33 @@ data class BrandSetupGuide(
     val steps: List<SetupGuideStep>
 )
 
+enum class AdbCommandRiskLevel(val badge: String) {
+    SAFE("SAFE"),
+    REVERSIBLE("REVERSIBLE • UNDO READY"),
+    GUARDED("SAFETY GUARDRAIL")
+}
+
+@Immutable
+data class ExecutedAdbCommandCard(
+    val id: Long,
+    val title: String,
+    val commandString: String,
+    val riskLevel: AdbCommandRiskLevel = AdbCommandRiskLevel.SAFE,
+    val statusText: String = "Completed",
+    val outputPreview: String = "",
+    val exitCode: Int = 0,
+    val undoCommand: String? = null,
+    val isPendingApproval: Boolean = false,
+    val isUndone: Boolean = false
+)
+
 @Immutable
 data class AiChatMessage(
     val id: Long,
     val isUser: Boolean,
     val text: String,
     val executedActions: List<String> = emptyList(),
+    val adbCommands: List<ExecutedAdbCommandCard> = emptyList(),
     val isError: Boolean = false,
     val providerLabel: String = ""
 )

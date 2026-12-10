@@ -118,11 +118,14 @@ data class MainUiState(
     val muteOnCallEnabled: Boolean = false,
     val networkSpeedSummary: String = "",
     val aiWallpaperState: AiWallpaperUiState = AiWallpaperUiState.Idle,
+    val selectedAiModel: String = "gemini-3.1-flash-lite",
+    val selectedAiWallpaperModel: String = "gemini-3.1-flash-lite",
+    val lastPowerFeatureOutput: String = "",
     val aiMessages: List<AiChatMessage> = listOf(
         AiChatMessage(
             id = 0L,
             isUser = false,
-            text = "Hi! I'm your My TV AI Auto-Pilot. Tell me anything in English or Hinglish — like \"Install Aurora wallpaper on my TV\", \"Clean ads & turn on AdGuard DNS\", or \"Switch to Cartoon Bubblegum theme\" — and I'll apply it automatically!"
+            text = "Hi! I'm your Next-Level AI ADB Agent. Tell me anything in English, Hindi, or Hinglish — like \"Open Rescue MyTV Home\", \"Back to Default TV Home\", \"Run adb shell dumpsys meminfo\", \"Open Netflix\", or \"Clean ads & turn on AdGuard DNS\" — and I'll execute the exact ADB command on your TV with safety guardrails and 1-tap Undo!"
         )
     ),
     val isAiThinking: Boolean = false,

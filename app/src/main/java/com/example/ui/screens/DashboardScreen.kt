@@ -127,6 +127,7 @@ fun DashboardScreen(
     onInstallMyTvLauncherDefault: () -> Unit = {},
     onInstallCleanYourTvPlusMyTv: () -> Unit = {},
     onLaunchTvPreview: () -> Unit,
+    onSwitchToDefaultStockHome: () -> Unit = {},
     onLaunchTvApp: (String) -> Unit,
     onRunMultiTvCheck: () -> Unit,
     onClearLogs: () -> Unit
@@ -175,7 +176,7 @@ fun DashboardScreen(
             )
         }
 
-        // 1B. CleanOS TV Ultra 3D & Official CleanYourTV GitHub Installer Card (3 Clear Separated Options + AI Auto-Fixer)
+        // 1B. Original Rescue MyTV Home & Official CleanYourTV GitHub Installer Card (Default Stock Home Safe)
         item {
             CartoonPopCard(borderColor = extended.glowStart) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -205,12 +206,12 @@ fun DashboardScreen(
                             }
                             Column {
                                 Text(
-                                    text = "Rescue MyTV 3D Ultra & Official CleanYourTV",
+                                    text = "Rescue MyTV Home & CleanYourTV",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "https://github.com/Gathin23/cleanyourtv.git • Rescue AI Auto-Fix Active",
+                                    text = "My TV v4.9.0 Rescue MyTV Home • Default Stock Home Safe",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -222,7 +223,7 @@ fun DashboardScreen(
                             border = BorderStroke(1.dp, extended.success.copy(alpha = 0.55f))
                         ) {
                             Text(
-                                text = "v4.9.0 ULTRA",
+                                text = "v4.9.0",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = extended.success,
                                 fontWeight = FontWeight.ExtraBold,
@@ -232,10 +233,26 @@ fun DashboardScreen(
                     }
 
                     Text(
-                        text = "Choose Button 1 for Official CleanYourTV (Zero-Ad Minimalist UI + Safe Debloat), Button 2 for Rescue MyTV Launcher (3D Ultra Studio Only), or Button 3 for Combo (Full CleanYourTV Debloat + Rescue MyTV 3D Ultra Default Home).",
+                        text = "Your default/stock TV Home is NEVER permanently disabled or deleted. Use your original Rescue MyTV Home or switch back to Default Home anytime:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    OutlinedButton(
+                        onClick = onSwitchToDefaultStockHome,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_switch_default_stock_home_btn")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Switch Back to Default / Stock TV Home (Safe)",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     // Button 1: Install CleanYourTV (Official Ad-Free Style)
                     FilledTonalButton(
@@ -308,7 +325,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Preview Rescue MyTV 3D Home", fontWeight = FontWeight.Bold)
+                            Text("Preview Classic TV 1", fontWeight = FontWeight.Bold)
                         }
                         TextButton(
                             onClick = onOpenThemeStudio,
@@ -316,7 +333,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("29 Looks & Themes", fontWeight = FontWeight.Bold)
+                            Text("55 Themes & AI Studio", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

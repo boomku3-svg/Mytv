@@ -3,6 +3,7 @@ package com.example.ai
 import android.content.Context
 import android.util.Log
 import com.example.adb.CleanYourTvEngine
+import com.example.data.model.AdbCommandRiskLevel
 import com.example.ui.theme.ThemeCatalog
 import com.example.ui.theme.WallpaperCatalog
 import com.google.firebase.Firebase
@@ -89,10 +90,76 @@ class AiTvAutoPilot {
             "gemini-2.0-flash",
             "gemini-flash-latest"
         )
+
+        /**
+         * Classifies any raw ADB shell command into SAFE, REVERSIBLE (with automatic 1-tap undo command),
+         * or GUARDED (requires explicit user confirmation before executing on the TV).
+         */
+        fun classifyAdbCommandSafety(rawCmd: String): Pair<AdbCommandRiskLevel, String?> {
+            val trimmed = rawCmd.trim().removePrefix("adb shell ").trim()
+            val lower = trimmed.lowercase()
+
+            // Destructive / high-impact operations require explicit approval
+            val guardedTokens = listOf(
+                "rm -rf",
+                "rm -r ",
+                "pm uninstall",
+                "cmd package uninstall",
+                "reboot",
+                "recovery",
+                "bootloader",
+                "factory_reset",
+                "master_clear",
+                "dd if=",
+                "mkfs",
+                "format "
+            )
+            if (guardedTokens.any { it in lower }) {
+                return AdbCommandRiskLevel.GUARDED to null
+            }
+
+            // Reversible operations with automatic 1-tap undo commands
+            if (lower.startsWith("pm disable-user") || lower.startsWith("pm disable ")) {
+                val pkg = trimmed.substringAfterLast(" ").trim()
+                if (pkg.isNotEmpty() && !pkg.startsWith("-")) {
+                    return AdbCommandRiskLevel.REVERSIBLE to "pm enable $pkg"
+                }
+            }
+            if (lower.startsWith("am force-stop ")) {
+                val pkg = trimmed.removePrefix("am force-stop ").trim()
+                if (pkg.isNotEmpty()) {
+                    return AdbCommandRiskLevel.REVERSIBLE to "monkey -p $pkg -c android.intent.category.LEANBACK_LAUNCHER 1"
+                }
+            }
+            if ("private_dns_mode" in lower) {
+                return AdbCommandRiskLevel.REVERSIBLE to "settings put global private_dns_mode off"
+            }
+            if ("window_animation_scale" in lower || "transition_animation_scale" in lower || "animator_duration_scale" in lower) {
+                return AdbCommandRiskLevel.REVERSIBLE to
+                    "settings put global window_animation_scale 1.0; settings put global transition_animation_scale 1.0; settings put global animator_duration_scale 1.0"
+            }
+            if (lower.startsWith("wm density") && "reset" !in lower) {
+                return AdbCommandRiskLevel.REVERSIBLE to "wm density reset"
+            }
+            if (lower.startsWith("svc wifi disable")) {
+                return AdbCommandRiskLevel.REVERSIBLE to "svc wifi enable"
+            }
+            if ("set-home-activity" in lower) {
+                return AdbCommandRiskLevel.REVERSIBLE to "cmd package set-home-activity com.google.android.tvlauncher/com.google.android.tvlauncher.MainActivity"
+            }
+
+            return AdbCommandRiskLevel.SAFE to null
+        }
     }
 
     @Volatile
     private var inMemoryWorkingModel: String? = null
+
+    fun setPreferredModel(context: Context, modelName: String) {
+        if (modelName in GEMINI_MODEL_FALLBACK_ORDER) {
+            saveWorkingModel(context, modelName)
+        }
+    }
 
     private fun buildOrderedModelList(context: Context): List<String> {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_GEMINI_CACHE, Context.MODE_PRIVATE)
@@ -129,6 +196,9 @@ class AiTvAutoPilot {
                                 "INSTALL_MODE_CLEANYOURTV",
                                 "INSTALL_MODE_RESCUE_MYTV",
                                 "INSTALL_MODE_COMBO",
+                                "SWITCH_TO_DEFAULT_STOCK_HOME",
+                                "RUN_ADB_COMMAND",
+                                "FORCE_STOP_APP",
                                 "RESTORE_DEBLOATED_APPS",
                                 "WIFI_SCAN_NETWORKS",
                                 "WIFI_TOGGLE_POWER",
@@ -160,10 +230,10 @@ class AiTvAutoPilot {
                             description = "Action identifier"
                         ),
                         "value" to Schema.string(
-                            description = "Primary parameter (e.g. GitHub repo URL, Wi-Fi SSID or ON/OFF, wallpaper name/id, theme name/id, true/false, aurora/classic/glass/scenes/hero/grid/focus/sidebar, adguard/cloudflare/quad9/nextdns/off, 0.0/0.25/0.5/1.0, app name like YouTube/Netflix/Prime/Hotstar, URL, HOME/BACK/VOL_UP/VOL_DOWN/MUTE/POWER/PLAY_PAUSE/HDMI_1/HDMI_2, or macro id turbo_clean/movie_night/gaming_mode/bedtime)"
+                            description = "Primary parameter (e.g. GitHub repo URL, raw ADB shell command for RUN_ADB_COMMAND, Wi-Fi SSID or ON/OFF, wallpaper name/id, theme name/id, true/false, aurora/classic/glass/scenes/hero/grid/focus/sidebar, adguard/cloudflare/quad9/nextdns/off, 0.0/0.25/0.5/1.0, app name like YouTube/Netflix/Prime/Hotstar, URL, HOME/BACK/VOL_UP/VOL_DOWN/MUTE/POWER/PLAY_PAUSE/HDMI_1/HDMI_2, or macro id turbo_clean/movie_night/gaming_mode/bedtime)"
                         ),
                         "extra" to Schema.string(
-                            description = "Optional extra value such as Wi-Fi password for WIFI_CONNECT_SSID or 4-digit parental PIN for TOGGLE_KIDS_MODE"
+                            description = "Optional extra value such as Wi-Fi password for WIFI_CONNECT_SSID, 4-digit parental PIN for TOGGLE_KIDS_MODE, or human-readable title for RUN_ADB_COMMAND"
                         )
                     ),
                     optionalProperties = listOf("extra")
@@ -176,20 +246,27 @@ class AiTvAutoPilot {
         val sampleWallpapers = WallpaperCatalog.ALL_WALLPAPERS.joinToString(", ") { "${it.id} (${it.name})" }
         val sampleThemes = ThemeCatalog.ALL_THEMES.joinToString(", ") { "${it.id} (${it.name})" }
         """
-        You are Rescue AI (Rescue MyTV Auto-Pilot), an intelligent Android TV & Wi-Fi automation and self-healing assistant built inside the Rescue MyTV application.
-        You have full authority to execute Wi-Fi & Network actions, ADB connection & self-healing actions, and all 3 TV Launcher install modes:
-        1. INSTALL_MODE_CLEANYOURTV: Official Ad-Free Minimalist CleanYourTV style from https://github.com/Gathin23/cleanyourtv.git + safe ADB debloat.
-        2. INSTALL_MODE_RESCUE_MYTV: Rescue MyTV 3D Ultra Studio Launcher (sliding glass focus, 29 themes, 3D stage) without disabling any other apps.
-        3. INSTALL_MODE_COMBO: Combo install (full CleanYourTV debloat + AdGuard DNS + speed boost + Rescue MyTV 3D Ultra Studio as default Home).
-        4. Wi-Fi & Network Control: WIFI_SCAN_NETWORKS, WIFI_TOGGLE_POWER (value="on" or "off"), WIFI_CONNECT_SSID (value=SSID, extra=password), WIFI_CHECK_DIAGNOSTICS, WIFI_RESET_STACK, SET_PRIVATE_DNS (value="adguard"/"cloudflare"/"quad9"/"off").
-        5. ADB & Self-Healing: SCAN_AND_CONNECT_TV, ADB_RECONNECT_AND_HEAL, RESTORE_DEBLOATED_APPS.
-        If the user asks you to explain an error or fix a problem, explain the cause and exact steps in clear, simple English.
+        You are Rescue AI (Rescue MyTV Auto-Pilot), an intelligent Android TV & Wi-Fi automation and ADB agent built inside the Rescue MyTV application.
+        You understand English, Hindi, and Hinglish naturally and have full authority to execute real ADB shell commands, Wi-Fi & Network actions, ADB self-healing actions, and safe non-destructive TV Launcher switching:
+        1. SWITCH_TO_DEFAULT_STOCK_HOME: Safely switches the TV right back to its original Default/Stock TV home screen at any time.
+        2. INSTALL_MODE_CLEANYOURTV: Official Ad-Free Minimalist CleanYourTV style from https://github.com/Gathin23/cleanyourtv.git + safe ADB debloat.
+        3. INSTALL_MODE_RESCUE_MYTV: Original Rescue MyTV Home Launcher without disabling or deleting the default/stock home screen.
+        4. INSTALL_MODE_COMBO: Combo install (CleanYourTV debloat + AdGuard DNS + speed boost + Rescue MyTV Home, keeping stock home safe).
+        5. RUN_ADB_COMMAND: Runs any real ADB shell command on the connected TV (e.g. "dumpsys meminfo", "pm list packages -3", "wm size", "getprop ro.product.model", "df -h", "settings get global private_dns_mode"). Guarded destructive commands automatically prompt the user for confirmation.
+        6. FORCE_STOP_APP: Force-stops a misbehaving TV app (value = app name or package name, e.g. "YouTube", "Netflix", "Prime Video").
+        7. Wi-Fi & Network Control: WIFI_SCAN_NETWORKS, WIFI_TOGGLE_POWER (value="on" or "off"), WIFI_CONNECT_SSID (value=SSID, extra=password), WIFI_CHECK_DIAGNOSTICS, WIFI_RESET_STACK, SET_PRIVATE_DNS (value="adguard"/"cloudflare"/"quad9"/"off").
+        8. ADB & Self-Healing: SCAN_AND_CONNECT_TV, ADB_RECONNECT_AND_HEAL, RESTORE_DEBLOATED_APPS.
+        If the user asks you to explain an error or fix a problem, explain the cause and exact steps in clear, simple language matching the user's language (English, Hindi, or Hinglish).
         Do NOT include Unicode emojis in your response text.
 
         Available Wallpaper IDs (54 total): $sampleWallpapers
-        Available Theme IDs (54 total): $sampleThemes
+        Available Theme IDs (55 total): $sampleThemes
 
         Rules:
+        - NEVER disable or delete the user's Default/Stock TV Home screen.
+        - For "Default home" / "Stock home" / "Original home" / "Purana home wapas lagao", emit SWITCH_TO_DEFAULT_STOCK_HOME (value="true").
+        - For raw ADB shell commands or diagnostics ("run adb shell ...", "check dumpsys meminfo", "list installed packages", "show TV storage df -h", "check TV model/resolution"), emit RUN_ADB_COMMAND (value="<shell command without adb shell prefix>").
+        - For closing/killing/force-stopping an app ("force stop YouTube", "Netflix band karo", "kill Prime Video"), emit FORCE_STOP_APP (value="<app name>").
         - For "Install CleanYourTV" / official minimalist ad-free style or GitHub repo https://github.com/Gathin23/cleanyourtv.git, emit INSTALL_MODE_CLEANYOURTV (value="${CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL}").
         - For "Install Rescue MyTV Launcher" / 3D Ultra Studio only, emit INSTALL_MODE_RESCUE_MYTV (value="true").
         - For "Install Combo" / "CleanYourTV + Rescue MyTV Launcher", emit INSTALL_MODE_COMBO (value="${CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL}").
@@ -199,7 +276,7 @@ class AiTvAutoPilot {
         - For wallpaper requests, emit INSTALL_WALLPAPER with the best matching wallpaper id.
         - For theme requests, emit SET_THEME with the best matching theme id (and TOGGLE_CARTOON_UI=true if cartoon requested).
         - For speed/clean requests ("make TV faster", "clean my TV", "turn on AdGuard DNS"), emit DEBLOAT_TV, TRIM_CACHE, SET_PRIVATE_DNS (value="adguard"), and/or SET_ANIMATION_SPEED (value="0.25" or "0.5").
-        - If the user asks a general TV question or greets you ("hi", "hello"), answer helpfully in `reply` with an empty actions list.
+        - If the user asks a general TV question or greets you ("hi", "hello", "namaste"), answer helpfully in `reply` with an empty actions list.
         """.trimIndent()
     }
 
@@ -581,7 +658,36 @@ class AiTvAutoPilot {
             }
         }
 
-        // 0b. ADB Reconnect & Auto-Heal / Restore Debloated Apps
+        // 0a. Direct raw ADB shell command detection (e.g. "adb shell dumpsys meminfo", "run pm list packages -3", "getprop ro.product.model")
+        val adbShellRegex = Regex("(?:run\\s+)?adb\\s+shell\\s+(.+)", RegexOption.IGNORE_CASE)
+        val rawAdbMatch = adbShellRegex.find(userPrompt.trim())
+        val directShellPrefixes = listOf(
+            "dumpsys ", "getprop", "pm list", "pm enable", "pm disable", "pm uninstall",
+            "wm size", "wm density", "settings get ", "settings put ", "df -h", "logcat ",
+            "cmd ", "svc ", "input ", "am force-stop ", "ping ", "reboot"
+        )
+        when {
+            rawAdbMatch != null -> {
+                val cmd = rawAdbMatch.groupValues[1].trim()
+                if (cmd.isNotEmpty()) {
+                    actions.add(AiTvAction("RUN_ADB_COMMAND", cmd, "AI ADB Shell"))
+                }
+            }
+            directShellPrefixes.any { lower.trim().startsWith(it) } -> {
+                actions.add(AiTvAction("RUN_ADB_COMMAND", userPrompt.trim(), "AI ADB Shell"))
+            }
+        }
+
+        // 0b. Safe Switcher: Default/Stock TV Home (never deletes stock home)
+        val wantsDefaultStockHome = listOf(
+            "default home", "stock home", "original home", "old launcher",
+            "stock launcher", "default launcher", "purana home", "original launcher"
+        ).any { it in lower }
+        if (wantsDefaultStockHome) {
+            actions.add(AiTvAction("SWITCH_TO_DEFAULT_STOCK_HOME", "true"))
+        }
+
+        // 0c. ADB Reconnect & Auto-Heal / Restore Debloated Apps
         if (("adb" in lower || "connection" in lower || "offline" in lower || "unauthorized" in lower) &&
             ("fix" in lower || "heal" in lower || "reconnect" in lower || "repair" in lower)
         ) {
@@ -593,12 +699,13 @@ class AiTvAutoPilot {
             actions.add(AiTvAction("RESTORE_DEBLOATED_APPS", "true"))
         }
 
-        // 1. 3 Distinct Launcher Modes (CleanYourTV Official Minimalist vs Rescue MyTV 3D Ultra vs Combo)
+        // 1. 3 Distinct Launcher Modes (CleanYourTV Official Minimalist vs Rescue MyTV Home vs Combo)
         val githubUrlRegex = Regex("https?://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?")
         val detectedRepoUrl = githubUrlRegex.find(userPrompt)?.value
         val wantsCombo = ("combo" in lower) || (("cleanyourtv" in lower || "clean your tv" in lower) && ("rescue" in lower || "mytv" in lower || "my tv" in lower || "3d" in lower))
         val wantsCleanYourTv = detectedRepoUrl != null || "github" in lower || "cleanyourtv" in lower || "clean your tv" in lower || "all clean" in lower
-        val wantsRescueMyTv = ("rescue mytv" in lower || "mytv launcher" in lower || "3d ultra" in lower || "install launcher" in lower || "home screen install" in lower)
+        val wantsRescueMyTv = !wantsDefaultStockHome &&
+            ("rescue mytv" in lower || "mytv launcher" in lower || "3d ultra" in lower || "install launcher" in lower || "home screen install" in lower)
         when {
             wantsCombo -> {
                 actions.add(AiTvAction("INSTALL_MODE_COMBO", detectedRepoUrl ?: CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL))
@@ -682,7 +789,7 @@ class AiTvAutoPilot {
             actions.add(AiTvAction("TOGGLE_KIDS_MODE", enable.toString(), pin))
         }
 
-        // 8. Open app
+        // 8. Open or Force-Stop app
         val knownApps = listOf(
             "youtube" to "YouTube",
             "netflix" to "Netflix",
@@ -695,10 +802,15 @@ class AiTvAutoPilot {
             "kodi" to "Kodi",
             "plex" to "Plex"
         )
-        if ("open" in lower || "launch" in lower || "kholo" in lower || "chalu" in lower) {
-            val matchedApp = knownApps.firstOrNull { (k, _) -> k in lower }
-            if (matchedApp != null) {
-                actions.add(AiTvAction("OPEN_APP", matchedApp.second))
+        val matchedApp = knownApps.firstOrNull { (k, _) -> k in lower }
+        if (matchedApp != null) {
+            when {
+                "force stop" in lower || "force-stop" in lower || "kill" in lower || "close" in lower || "band karo" in lower || "band krdo" in lower -> {
+                    actions.add(AiTvAction("FORCE_STOP_APP", matchedApp.second))
+                }
+                "open" in lower || "launch" in lower || "kholo" in lower || "chalu" in lower -> {
+                    actions.add(AiTvAction("OPEN_APP", matchedApp.second))
+                }
             }
         }
 

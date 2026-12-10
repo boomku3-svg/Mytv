@@ -78,6 +78,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiWallpaperGenerator
 import com.example.ai.AiWallpaperUiState
 import com.example.data.model.BootTarget
 import com.example.data.model.InstalledLauncherInfo
@@ -141,6 +142,9 @@ fun ThemeAndLauncherScreen(
     onPushLauncherToTv: (disableStockAfterVerify: Boolean) -> Unit,
     onSyncConfigNow: () -> Unit,
     onPreviewTvLauncher: () -> Unit,
+    selectedAiWallpaperModel: String = AiWallpaperGenerator.EXACT_5_WALLPAPER_MODELS.first(),
+    onSelectAiWallpaperModel: (String) -> Unit = {},
+    onSwitchTvToDefaultStockHome: () -> Unit = {},
     onPullTwoWaySync: () -> Unit = {},
     onSideloadApkFromUrl: (String) -> Unit = {},
     onSetBootAutoStartPkg: (String) -> Unit = {}
@@ -240,6 +244,40 @@ fun ThemeAndLauncherScreen(
 
             when (activeSection) {
                 0 -> {
+                    // Safe Non-Destructive Default Home Switcher (always keeps original TV Home safe)
+                    item {
+                        CartoonPopCard(borderColor = extended.success.copy(alpha = 0.6f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Original Rescue MyTV Home (Stock Safe)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Your Default/Stock TV Home is never deleted — switch back anytime.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onSwitchTvToDefaultStockHome,
+                                enabled = !uiState.isBusy,
+                                modifier = Modifier.fillMaxWidth().testTag("looks_switch_default_stock_home_btn")
+                            ) {
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Switch Back to Default / Stock TV Home (Safe)")
+                            }
+                        }
+                    }
+
                     // GitHub Repo A-to-Z TV Installer (Default: https://github.com/Gathin23/cleanyourtv.git)
                     item {
                         CartoonPopCard(borderColor = Color(0xFFE7C77E)) {
@@ -726,13 +764,37 @@ fun ThemeAndLauncherScreen(
                         CartoonPopCard(borderColor = extended.glowEnd) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = extended.glowEnd)
-                                Text("AI 16:9 TV Wallpaper Studio", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                Text("AI 16:9 TV Wallpaper Generator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                             }
                             Text(
-                                "Describe any scene — Gemini creates a custom 16:9 widescreen wallpaper via Firebase AI (or your optional Settings API key) and installs it on your TV.",
+                                "Choose your exact Gemini model, generate 16:9 / 4K-ready TV wallpapers, preview & save locally, and push straight to your Rescue MyTV Home over ADB.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Select AI Model (${AiWallpaperGenerator.EXACT_5_WALLPAPER_MODELS.size} Models):",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = extended.glowStart
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(AiWallpaperGenerator.EXACT_5_WALLPAPER_MODELS, key = { it }) { modelName ->
+                                    FilterChip(
+                                        selected = selectedAiWallpaperModel == modelName,
+                                        onClick = { onSelectAiWallpaperModel(modelName) },
+                                        label = {
+                                            Text(
+                                                text = modelName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selectedAiWallpaperModel == modelName) FontWeight.ExtraBold else FontWeight.Medium
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("ai_wp_model_$modelName")
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = aiPrompt,
@@ -761,7 +823,7 @@ fun ThemeAndLauncherScreen(
                                     ) {
                                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Generate 16:9 AI Wallpaper")
+                                        Text("Generate with $selectedAiWallpaperModel")
                                     }
                                 }
                                 is AiWallpaperUiState.Loading -> {
@@ -771,7 +833,7 @@ fun ThemeAndLauncherScreen(
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             CircularProgressIndicator(color = extended.glowEnd)
-                                            Text("Painting 16:9 TV wallpaper...", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text("Painting 16:9 TV wallpaper (${wpState.modelName})...", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -782,18 +844,25 @@ fun ThemeAndLauncherScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))
                                     )
-                                    Spacer(Modifier.height(10.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = "Model: ${wpState.modelUsed} • Saved locally & synced to Rescue MyTV Home",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = extended.success,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.height(8.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         Button(
                                             onClick = onInstallAiWallpaper,
                                             enabled = !uiState.isBusy,
-                                            modifier = Modifier.weight(1.3f).testTag("install_ai_wallpaper_button")
+                                            modifier = Modifier.weight(1.4f).testTag("install_ai_wallpaper_button")
                                         ) {
                                             Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Install on TV")
+                                            Text("Push to TV Home")
                                         }
-                                        OutlinedButton(onClick = { onGenerateAiWallpaper(aiPrompt.ifBlank { wpState.prompt }) }, modifier = Modifier.weight(0.9f)) {
+                                        OutlinedButton(onClick = { onGenerateAiWallpaper(aiPrompt.ifBlank { wpState.prompt }) }, modifier = Modifier.weight(0.8f)) {
                                             Text("Remix")
                                         }
                                         TextButton(onClick = onResetAiWallpaper) { Text("Clear") }

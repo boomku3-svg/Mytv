@@ -21,100 +21,146 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 private const val TAG = "AiWallpaperGenerator"
 private const val IMAGE_GEN_TIMEOUT_MS = 60_000L
-private const val DEFAULT_DIRECT_IMAGE_ENDPOINT =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image-preview:generateContent"
 
 sealed interface AiWallpaperUiState {
     data object Idle : AiWallpaperUiState
-    data class Loading(val prompt: String) : AiWallpaperUiState
-    data class Success(val bitmap: Bitmap, val prompt: String) : AiWallpaperUiState
+    data class Loading(val prompt: String, val modelName: String = AiWallpaperGenerator.EXACT_5_WALLPAPER_MODELS.first()) : AiWallpaperUiState
+    data class Success(
+        val bitmap: Bitmap,
+        val prompt: String,
+        val modelUsed: String = AiWallpaperGenerator.EXACT_5_WALLPAPER_MODELS.first(),
+        val savedLocalPath: String = ""
+    ) : AiWallpaperUiState
     data class Error(val message: String) : AiWallpaperUiState
 }
 
 /**
- * Runtime 16:9 TV Wallpaper Generator powered primarily by Firebase AI Logic (`gemini-nano-banana-2.1`),
- * with automatic failover to an optional user-configured Gemini API key in Settings.
- * Never uses fake/mock canvas drawings; always surfaces authentic errors transparently.
+ * Runtime 16:9 / 4K-ready TV Wallpaper Generator supporting the exact 5 selectable Gemini models:
+ * - gemini-3.1-flash-lite
+ * - gemini-3.5-flash-lite
+ * - gemini-2.5-flash
+ * - gemini-2.0-flash
+ * - gemini-flash-latest
+ * Uses Firebase AI Logic (`Firebase.ai`) as primary with automatic image-capable model fallback
+ * and optional direct user Gemini API key fallback, saving generated artwork to `filesDir/ai_wallpaper_latest.png`.
  */
 class AiWallpaperGenerator {
 
-    private val imageModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
-            generationConfig = generationConfig {
-                responseModalities = listOf(ResponseModality.IMAGE)
-                imageConfig = ImageConfig.builder()
-                    .setAspectRatio(AspectRatio.LANDSCAPE_16x9)
-                    .setImageSize(ImageSize.SIZE_1K)
-                    .build()
-            }
+    companion object {
+        val EXACT_5_WALLPAPER_MODELS: List<String> = listOf(
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-flash-latest"
         )
     }
+
+    private fun buildFirebaseImageModel(modelName: String) = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            responseModalities = listOf(ResponseModality.IMAGE)
+            imageConfig = ImageConfig.builder()
+                .setAspectRatio(AspectRatio.LANDSCAPE_16x9)
+                .setImageSize(ImageSize.SIZE_1K)
+                .build()
+        }
+    )
 
     suspend fun generateWidescreenWallpaper(
         context: Context,
         userPrompt: String,
+        selectedModel: String = EXACT_5_WALLPAPER_MODELS.first(),
         customApiKey: String = ""
     ): Bitmap {
+        val chosen = if (selectedModel in EXACT_5_WALLPAPER_MODELS) selectedModel else EXACT_5_WALLPAPER_MODELS.first()
         val enhancedPrompt =
-            "Ultra-crisp 16:9 widescreen smart TV home screen wallpaper, clean calm composition with dark lower dock area, no text, no watermarks: $userPrompt"
+            "Ultra-crisp 16:9 4K widescreen smart TV home screen wallpaper, clean calm composition with dark lower dock area, no text, no watermarks: $userPrompt"
 
         var primaryError: Exception? = null
 
-        // Tier 1: Firebase AI Logic (`gemini-nano-banana-2.1`)
+        // Tier 1: Firebase AI Logic using selected model + image-capable fallback chain
         if (ensureFirebaseInitialized(context)) {
-            try {
-                val bitmap = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
-                    val response = imageModel.generateContent(enhancedPrompt)
-                    response.candidates.firstOrNull()
-                        ?.content?.parts?.filterIsInstance<ImagePart>()
-                        ?.firstOrNull()?.image
+            val firebaseCandidates = (listOf(chosen) + EXACT_5_WALLPAPER_MODELS + listOf("gemini-2.5-flash-image-preview", "gemini-nano-banana-2.1")).distinct()
+            for (modelName in firebaseCandidates) {
+                try {
+                    val bitmap = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+                        val response = buildFirebaseImageModel(modelName).generateContent(enhancedPrompt)
+                        response.candidates.firstOrNull()
+                            ?.content?.parts?.filterIsInstance<ImagePart>()
+                            ?.firstOrNull()?.image
+                    }
+                    if (bitmap != null) {
+                        saveBitmapLocally(context, bitmap)
+                        return bitmap
+                    }
+                    primaryError = IllegalStateException("Model '$modelName' did not return an image for that prompt.")
+                } catch (e: TimeoutCancellationException) {
+                    Log.e(TAG, "AI wallpaper generation timed out on $modelName", e)
+                    primaryError = IllegalStateException("Wallpaper generation timed out after 60 seconds. Please try again.")
+                } catch (e: QuotaExceededException) {
+                    Log.e(TAG, "AI wallpaper quota exceeded on $modelName", e)
+                    primaryError = IllegalStateException("AI image generation quota reached on $modelName.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Firebase AI wallpaper attempt on $modelName failed: ${e.message}")
+                    primaryError = e
                 }
-                if (bitmap != null) return bitmap
-                primaryError = IllegalStateException("Gemini did not return an image for that prompt.")
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI wallpaper generation timed out after 60s", e)
-                primaryError = IllegalStateException("Wallpaper generation timed out after 60 seconds. Please try again.")
-            } catch (e: QuotaExceededException) {
-                Log.e(TAG, "AI wallpaper quota exceeded", e)
-                primaryError = IllegalStateException("AI image generation quota reached (Firebase Blaze plan or custom API key in Settings may be needed).")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Firebase AI wallpaper generation failed", e)
-                primaryError = e
             }
         } else {
-            primaryError = IllegalStateException("Firebase AI is unavailable on this APK. Add a Gemini API key in Quick Settings (top-right gear) or reinstall the full build.")
+            primaryError = IllegalStateException("Firebase AI is unavailable on this APK. Add a Gemini API key in Quick Settings or reinstall the full build.")
         }
 
-        // Tier 2: Optional User Gemini API Key configured in Settings
+        // Tier 2: Optional User Gemini API Key configured in Settings (tries selected model first, then image-capable fallback)
         val cleanKey = customApiKey.trim()
         if (cleanKey.isNotEmpty()) {
-            try {
-                val bitmap = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
-                    callDirectGeminiImageApi(cleanKey, enhancedPrompt)
+            val directCandidates = (listOf(chosen) + EXACT_5_WALLPAPER_MODELS + listOf("gemini-2.5-flash-image-preview", "gemini-2.0-flash-exp-image-generation")).distinct()
+            var lastDirectError: Exception? = null
+            for (modelName in directCandidates) {
+                try {
+                    val bitmap = withTimeout(IMAGE_GEN_TIMEOUT_MS) {
+                        callDirectGeminiImageApi(cleanKey, modelName, enhancedPrompt)
+                    }
+                    if (bitmap != null) {
+                        saveBitmapLocally(context, bitmap)
+                        return bitmap
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct Gemini image attempt on $modelName failed: ${e.message}")
+                    lastDirectError = e
                 }
-                if (bitmap != null) return bitmap
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Direct Gemini image API fallback failed", e)
-                throw IllegalStateException("Direct Gemini image generation failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            }
+            if (lastDirectError != null) {
+                throw IllegalStateException("Direct Gemini image generation failed: ${lastDirectError.localizedMessage ?: lastDirectError.javaClass.simpleName}")
             }
         }
 
         throw primaryError ?: IllegalStateException("Could not generate AI wallpaper. Check internet connection or add a Gemini API key in Settings.")
     }
 
-    private suspend fun callDirectGeminiImageApi(apiKey: String, prompt: String): Bitmap? =
+    private suspend fun saveBitmapLocally(context: Context, bitmap: Bitmap) = withContext(Dispatchers.IO) {
+        runCatching {
+            val outFile = File(context.applicationContext.filesDir, "ai_wallpaper_latest.png")
+            FileOutputStream(outFile).use { fos ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
+            }
+        }
+    }
+
+    private suspend fun callDirectGeminiImageApi(apiKey: String, modelName: String, prompt: String): Bitmap? =
         withContext(Dispatchers.IO) {
-            val url = "$DEFAULT_DIRECT_IMAGE_ENDPOINT?key=$apiKey"
+            val cleanModel = modelName.removePrefix("models/").trim()
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
@@ -137,7 +183,7 @@ class AiWallpaperGenerator {
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if (code !in 200..299) {
-                    throw IllegalStateException("HTTP $code: ${body.take(180)}")
+                    throw IllegalStateException("HTTP $code ($cleanModel): ${body.take(180)}")
                 }
                 val root = JSONObject(body)
                 val candidates = root.optJSONArray("candidates") ?: return@withContext null

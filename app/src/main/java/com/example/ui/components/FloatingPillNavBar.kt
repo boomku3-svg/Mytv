@@ -391,7 +391,7 @@ fun QuickSettingsBottomSheet(
             }
 
             Text(
-                text = "My TV v4.0 • 29 Launchers • 55 Themes • Local Storage & AI Ready",
+                text = "My TV v4.9.0 • 29 Launchers • 55 Themes • Local Storage & AI Ready",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally)
