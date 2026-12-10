@@ -99,6 +99,12 @@ jobs:
             - **Recommended (Compact Signed APK)**: Download **`RescueMyTV-release.apk`** below and install it on your Android phone.
             - **Debug Build**: Download **`RescueMyTV-debug.apk`** if testing debug logs.
 
+            ### Installation Note (Google Play Protect)
+            Because this APK is distributed directly from GitHub rather than the Google Play Store, Play Protect may show a warning during installation:
+            1. Tap **More details > Install anyway**, or temporarily **pause Play Protect** (**Play Store > Profile > Play Protect > Settings > Scan apps with Play Protect = OFF**).
+            2. Install **`RescueMyTV-release.apk`**.
+            3. **Turn Play Protect back ON immediately after installation** so your phone stays protected.
+
             See the full [README](https://github.com/boomku3-svg/Mytv#readme) for step-by-step Android TV Wi-Fi ADB setup instructions.
           make_latest: true
           files: |

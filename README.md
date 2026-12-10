@@ -21,7 +21,10 @@
 1. Open the **[Latest Releases Page](https://github.com/boomku3-svg/Mytv/releases/latest)**.
 2. Tap **`RescueMyTV-release.apk`** (compact signed APK) to download it to your Android phone.
 3. Open the downloaded `.apk` file and allow **"Install unknown apps"** if prompted.
-4. Launch **Rescue MyTV**, connect to your Android TV over the same Wi-Fi, and follow the [How to Use](#how-to-use-step-by-step-guide) steps below.
+4. **If Google Play Protect blocks or warns during installation** *(normal for direct GitHub APKs outside the Play Store)*:
+   - Option A: Tap **More details > Install anyway** on the Play Protect popup.
+   - Option B: Open **Google Play Store > Profile icon > Play Protect > Settings (gear icon)**, temporarily **pause / turn OFF "Scan apps with Play Protect"**, install `RescueMyTV-release.apk`, and then **turn Play Protect back ON immediately after installation**.
+5. Launch **Rescue MyTV**, connect to your Android TV over the same Wi-Fi, and follow the [How to Use](#how-to-use-step-by-step-guide) steps below.
 
 ---
 
