@@ -175,7 +175,7 @@ fun DashboardScreen(
             )
         }
 
-        // 1B. CleanOS TV Ultra 3D — Dual Default Home Launcher Installer Card (MyTV Launcher & CleanYourTV + MyTV Launcher)
+        // 1B. CleanOS TV Ultra 3D & Official CleanYourTV GitHub Installer Card (3 Clear Separated Options + AI Auto-Fixer)
         item {
             CartoonPopCard(borderColor = extended.glowStart) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -194,21 +194,23 @@ fun DashboardScreen(
                                 color = extended.glowStart.copy(alpha = 0.18f),
                                 border = BorderStroke(1.dp, extended.glowStart.copy(alpha = 0.55f))
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Tv,
-                                    contentDescription = "CleanOS TV Ultra 3D",
-                                    tint = extended.glowStart,
-                                    modifier = Modifier.padding(9.dp).size(22.dp)
-                                )
+                                Box(modifier = Modifier.padding(9.dp)) {
+                                    com.example.ui.components.AnimatedCustomEmoji(
+                                        type = com.example.ui.components.CustomEmojiType.TV,
+                                        size = 22.dp,
+                                        primaryColor = extended.glowStart,
+                                        secondaryColor = extended.success
+                                    )
+                                }
                             }
                             Column {
                                 Text(
-                                    text = "CleanOS TV Ultra 3D • Default Home Launcher",
+                                    text = "CleanOS TV Ultra 3D & Official CleanYourTV Repo",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Liquid Sliding Glass • Spatial 3D Stage • 12 Studio & OLED Themes • All 29 Looks",
+                                    text = "https://github.com/Gathin23/cleanyourtv.git • AI Auto-Fix Engine Active",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -230,14 +232,34 @@ fun DashboardScreen(
                     }
 
                     Text(
-                        text = "Choose how to install your default TV Home screen: install only your built-in MyTV CleanOS Ultra 3D Home Launcher, or install CleanYourTV optimization + MyTV Launcher together.",
+                        text = "Choose Official CleanYourTV GitHub (https://github.com/Gathin23/cleanyourtv.git), your built-in MyTV CleanOS Ultra 3D Home Launcher, or the combined CleanYourTV + MyTV Launcher setup with AI Auto-Fix self-healing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Two requested install buttons:
-                    // Button 1: MyTV Launcher (installs own default Home screen launcher directly)
-                    // Button 2: CleanYourTV + MyTV Launcher (installs both CleanYourTV + MyTV Launcher together)
+                    // Button 1: Official CleanYourTV GitHub (https://github.com/Gathin23/cleanyourtv.git)
+                    FilledTonalButton(
+                        onClick = onStartAllClean,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_install_official_cleanyourtv_github_btn")
+                    ) {
+                        com.example.ui.components.AnimatedCustomEmoji(
+                            type = com.example.ui.components.CustomEmojiType.ROCKET,
+                            size = 16.dp,
+                            primaryColor = extended.glowStart
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Official CleanYourTV GitHub (Gathin23/cleanyourtv.git)",
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Button 2: MyTV Launcher (Direct Built-In Home Launcher)
+                    // Button 3: CleanYourTV + MyTV Launcher (Combo Optimizer + Home Launcher)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

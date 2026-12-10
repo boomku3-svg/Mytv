@@ -156,12 +156,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val pendingRestoreTasks: StateFlow<List<PendingRestoreTaskEntity>> = tvRepository.pendingRestoreTasks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val initialTermsAccepted = secureVault.hasAcceptedTermsForDevice()
+
     private val _subscriptionState = MutableStateFlow(
         DeviceSubscriptionUiState(
             deviceId = secureVault.getOrCreateHardwareBoundDeviceId(),
             maskedDeviceId = secureVault.getMaskedDeviceId(),
-            hasAcceptedTerms = secureVault.hasAcceptedTermsForDevice(),
-            showTermsPopupOnOpen = true
+            hasAcceptedTerms = initialTermsAccepted,
+            showTermsPopupOnOpen = !initialTermsAccepted
         )
     )
     val subscriptionState: StateFlow<DeviceSubscriptionUiState> = _subscriptionState.asStateFlow()
@@ -264,8 +266,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 deviceId = deviceId,
                 maskedDeviceId = masked,
                 hasAcceptedTerms = hasAccepted,
-                // Show popup on app open whenever Terms are not yet accepted OR status verification is needed on open
-                showTermsPopupOnOpen = if (it.showTermsPopupOnOpen) !hasAccepted || it.showTermsPopupOnOpen else !hasAccepted,
+                // Skip modal completely on startup if Terms are already accepted
+                showTermsPopupOnOpen = if (!hasAccepted) true else it.showTermsPopupOnOpen,
                 isCheckingDeviceId = false,
                 status = token.status,
                 isPremiumUnlocked = active,

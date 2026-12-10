@@ -132,7 +132,7 @@ class CleanYourTvEngine(
     private val launcherInstaller: GitHubLauncherInstaller
 ) {
     companion object {
-        const val DEFAULT_GITHUB_REPO_URL = "https://github.com/gathin23/cleanyourtv"
+        const val DEFAULT_GITHUB_REPO_URL = "https://github.com/Gathin23/cleanyourtv.git"
         const val TV_PROGRESS_ACTIVITY_COMPONENT = "com.aistudio.mytv.kzvqmx/com.example.tv.TvCleanProgressActivity"
 
         val CORE_USER_APPS_TO_VERIFY = listOf(

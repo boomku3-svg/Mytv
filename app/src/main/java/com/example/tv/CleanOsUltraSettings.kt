@@ -24,6 +24,8 @@ data class CleanOsOptionPreset(
     val name: String
 )
 
+typealias CleanOsOptionItem = CleanOsOptionPreset
+
 @Immutable
 data class CleanOsUltraState(
     val allAnimationsOff: Boolean = false,
@@ -57,12 +59,12 @@ data class CleanOsUltraState(
     val showSeconds: Boolean = false,
     val showDate: Boolean = true,
     val showFocusedBanner: Boolean = true,
-    val showWeather: Boolean = true,
-    val showTelemetry: Boolean = true,
-    val showFooter: Boolean = true,
+    val showWeather: Boolean = false,
+    val showTelemetry: Boolean = false,
+    val showFooter: Boolean = false,
     val kaliZen: Boolean = false,
     val autoUpdate: Boolean = true,
-    val osVersion: String = "v4.8.2 Ultra",
+    val osVersion: String = "v4.9.0 Ultra",
     val activeInputLabel: String = "Inputs"
 )
 

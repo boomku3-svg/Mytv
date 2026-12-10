@@ -237,11 +237,12 @@ private fun TvLauncherRoot(
 
     var ultraState by remember { mutableStateOf(CleanOsUltraStore.load(context)) }
     var allApps by remember { mutableStateOf<List<TvLaunchableApp>>(emptyList()) }
+    var appsLoading by remember { mutableStateOf(true) }
     var lastFocusedPkg by rememberSaveable { mutableStateOf<String?>(null) }
     var contextMenuApp by remember { mutableStateOf<TvLaunchableApp?>(null) }
     var showInputsDialog by remember { mutableStateOf(false) }
-    var showWifiOverlay by remember { mutableStateOf(false) }
     var showSettingsDrawer by remember { mutableStateOf(false) }
+    var settingsDrawerInitialPage by remember { mutableStateOf(TvDrawerPage.ROOT) }
     var showAmbientScreensaver by remember { mutableStateOf(false) }
     var pinChallengeTarget by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pinEntered by remember { mutableStateOf("") }
@@ -263,15 +264,18 @@ private fun TvLauncherRoot(
     var floatingTvToastTitle by remember { mutableStateOf<String?>(null) }
     var floatingTvToastBody by remember { mutableStateOf<String?>(null) }
     var cleanOsBottomToast by remember { mutableStateOf<String?>(null) }
-    var autoUpdateProgressText by remember { mutableStateOf<String?>(null) }
     var autoUpdateChecking by remember { mutableStateOf(false) }
-    var wifiSpeedTestLabel by remember { mutableStateOf("Run Live Speed Test") }
+    var lastDpadActivityTimestampMs by remember { mutableLongStateOf(0L) }
 
     // Coordinates for the Liquid Sliding Glass Focus Lens (#slidingGlassFocus)
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     var slidingGlassTargetRect by remember { mutableStateOf<Rect?>(null) }
     var slidingGlassIsPill by remember { mutableStateOf(false) }
     var slidingGlassStretchActive by remember { mutableStateOf(false) }
+
+    fun markDpadActive() {
+        lastDpadActivityTimestampMs = System.currentTimeMillis()
+    }
 
     fun updateUltra(next: CleanOsUltraState) {
         ultraState = next
@@ -303,14 +307,10 @@ private fun TvLauncherRoot(
         if (autoUpdateChecking) return
         scope.launch {
             autoUpdateChecking = true
-            autoUpdateProgressText = "Checking CleanOS OTA Server & App Repositories..."
-            delay(950L)
-            autoUpdateProgressText = "Downloading CleanOS v4.9.0 Ultra 3D Patch (100%)..."
-            delay(1100L)
+            delay(850L)
             autoUpdateChecking = false
-            autoUpdateProgressText = null
             updateUltra(ultraState.copy(osVersion = "v4.9.0 Ultra"))
-            showCleanOsToast("✅ CleanOS & All Apps Updated to v4.9.0!")
+            showCleanOsToast("CleanOS & All Apps Updated to v4.9.0")
         }
     }
 
@@ -321,54 +321,56 @@ private fun TvLauncherRoot(
         am?.getMemoryInfo(mi)
         val usedPct = if (mi.totalMem > 0) (((mi.totalMem - mi.availMem) * 100L) / mi.totalMem).toInt().coerceIn(22, 85) else 34
         freeRamLabel = "RAM ${usedPct}% • 60FPS"
-        showCleanOsToast("🧹 Freed ${480 + (usedPct * 4)} MB RAM • Home Screen Ultra-Smooth")
+        showCleanOsToast("Freed ${480 + (usedPct * 4)} MB RAM • Home Screen Ultra-Smooth")
     }
 
-    // Live 2-second watcher so phone-pushed config.json, cleanos_ultra_3d.json, wallpaper.jpg, and tv_toast.json reflect immediately on TV
+    // Throttled 6-second watcher that pauses during active D-pad navigation so remote keys have 0ms main-thread contention
     LaunchedEffect(Unit) {
         var lastConfigMtime = 0L
         var lastUltraMtime = 0L
         var lastWpMtime = 0L
         var lastToastMtime = 0L
         while (true) {
-            withContext(Dispatchers.IO) {
-                val cfgFile = preferencesRepository.resolveNewestExternalConfigFile()
-                val cfgMtime = cfgFile?.lastModified() ?: 0L
-                if (cfgMtime > 0L && cfgMtime != lastConfigMtime) {
-                    lastConfigMtime = cfgMtime
-                    preferencesRepository.syncFromExternalTvConfigIfPresent()
-                }
-                val ultraFile = File("/sdcard/Download/MyTV/cleanos_ultra_3d.json")
-                if (ultraFile.exists() && ultraFile.canRead()) {
-                    val uMtime = ultraFile.lastModified()
-                    if (uMtime > 0L && uMtime != lastUltraMtime) {
-                        lastUltraMtime = uMtime
-                        ultraState = CleanOsUltraStore.load(context)
+            if (System.currentTimeMillis() - lastDpadActivityTimestampMs > 1500L) {
+                withContext(Dispatchers.IO) {
+                    val cfgFile = preferencesRepository.resolveNewestExternalConfigFile()
+                    val cfgMtime = cfgFile?.lastModified() ?: 0L
+                    if (cfgMtime > 0L && cfgMtime != lastConfigMtime) {
+                        lastConfigMtime = cfgMtime
+                        preferencesRepository.syncFromExternalTvConfigIfPresent()
                     }
-                }
-                val wpCandidates = listOfNotNull(
-                    context.getExternalFilesDir(null)?.let { File(it, "wallpaper.jpg") },
-                    File("/sdcard/Download/MyTV/wallpaper.jpg")
-                ).filter { it.exists() && it.canRead() }
-                val newestWpMtime = wpCandidates.maxOfOrNull { it.lastModified() } ?: 0L
-                if (newestWpMtime > 0L && newestWpMtime != lastWpMtime) {
-                    lastWpMtime = newestWpMtime
-                    wallpaperReloadTick = newestWpMtime
-                }
-                val toastFile = File("/sdcard/Download/MyTV/tv_toast.json")
-                if (toastFile.exists() && toastFile.canRead()) {
-                    val mtime = toastFile.lastModified()
-                    if (mtime > lastToastMtime && (System.currentTimeMillis() - mtime) < 30_000L) {
-                        lastToastMtime = mtime
-                        runCatching {
-                            val obj = org.json.JSONObject(toastFile.readText())
-                            floatingTvToastTitle = obj.optString("title", "My TV Alert")
-                            floatingTvToastBody = obj.optString("message", "")
+                    val ultraFile = File("/sdcard/Download/MyTV/cleanos_ultra_3d.json")
+                    if (ultraFile.exists() && ultraFile.canRead()) {
+                        val uMtime = ultraFile.lastModified()
+                        if (uMtime > 0L && uMtime != lastUltraMtime) {
+                            lastUltraMtime = uMtime
+                            ultraState = CleanOsUltraStore.load(context)
+                        }
+                    }
+                    val wpCandidates = listOfNotNull(
+                        context.getExternalFilesDir(null)?.let { File(it, "wallpaper.jpg") },
+                        File("/sdcard/Download/MyTV/wallpaper.jpg")
+                    ).filter { it.exists() && it.canRead() }
+                    val newestWpMtime = wpCandidates.maxOfOrNull { it.lastModified() } ?: 0L
+                    if (newestWpMtime > 0L && newestWpMtime != lastWpMtime) {
+                        lastWpMtime = newestWpMtime
+                        wallpaperReloadTick = newestWpMtime
+                    }
+                    val toastFile = File("/sdcard/Download/MyTV/tv_toast.json")
+                    if (toastFile.exists() && toastFile.canRead()) {
+                        val mtime = toastFile.lastModified()
+                        if (mtime > lastToastMtime && (System.currentTimeMillis() - mtime) < 30_000L) {
+                            lastToastMtime = mtime
+                            runCatching {
+                                val obj = org.json.JSONObject(toastFile.readText())
+                                floatingTvToastTitle = obj.optString("title", "My TV Alert")
+                                floatingTvToastBody = obj.optString("message", "")
+                            }
                         }
                     }
                 }
             }
-            delay(2000L)
+            delay(6000L)
         }
     }
 
@@ -380,7 +382,7 @@ private fun TvLauncherRoot(
         }
     }
 
-    // Live Clock (1-second tick when showSeconds is enabled, or 5-second tick otherwise)
+    // Low-frequency Clock & Status tick (pauses RAM/Wi-Fi queries while user is pressing D-pad keys)
     LaunchedEffect(ultraState.use24Hour, ultraState.showSeconds) {
         val pattern = when {
             ultraState.use24Hour && ultraState.showSeconds -> "HH:mm:ss"
@@ -402,15 +404,17 @@ private fun TvLauncherRoot(
                 in 12..16 -> "GOOD AFTERNOON"
                 else -> "GOOD EVENING"
             }
-            wifiLabel = readCleanWifiLabel(context)
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            if (am != null) {
-                val mi = ActivityManager.MemoryInfo()
-                am.getMemoryInfo(mi)
-                val usedPct = if (mi.totalMem > 0) (((mi.totalMem - mi.availMem) * 100L) / mi.totalMem).toInt().coerceIn(24, 92) else 58
-                freeRamLabel = "RAM ${usedPct}% • 60FPS"
+            if (System.currentTimeMillis() - lastDpadActivityTimestampMs > 1800L) {
+                wifiLabel = readCleanWifiLabel(context)
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                if (am != null) {
+                    val mi = ActivityManager.MemoryInfo()
+                    am.getMemoryInfo(mi)
+                    val usedPct = if (mi.totalMem > 0) (((mi.totalMem - mi.availMem) * 100L) / mi.totalMem).toInt().coerceIn(24, 92) else 58
+                    freeRamLabel = "RAM ${usedPct}% • 60FPS"
+                }
             }
-            delay(if (ultraState.showSeconds) 1000L else 5000L)
+            delay(if (ultraState.showSeconds) 1000L else 8000L)
         }
     }
 
@@ -429,7 +433,9 @@ private fun TvLauncherRoot(
     }
 
     LaunchedEffect(resumeTick) {
+        appsLoading = true
         allApps = TvAppLoader.loadApps(context)
+        appsLoading = false
     }
 
     val customWallpaperBitmap by produceState<ImageBitmap?>(
@@ -805,17 +811,19 @@ private fun TvLauncherRoot(
                         }
                     }
 
-                    // Top-Right: Frosted Glass Pills (#headerPillsCluster)
+                    // Top-Right: Overscan-Safe Reference Video Pills (Inputs, Wi-Fi, Settings)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(end = 6.dp)
                     ) {
-                        if (config.showWeatherOnTv && ultraState.showWeather) {
+                        if (ultraState.showWeather) {
                             FrostedTopPill(
                                 icon = Icons.Filled.WbSunny,
                                 label = weatherPresets[weatherIndex % weatherPresets.size],
                                 allAnimationsOff = ultraState.allAnimationsOff,
                                 onFocusedBounds = { bounds ->
+                                    markDpadActive()
                                     CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                     if (ultraState.glassOnPills) {
                                         slidingGlassIsPill = true
@@ -824,12 +832,12 @@ private fun TvLauncherRoot(
                                 },
                                 onClick = {
                                     weatherIndex = (weatherIndex + 1) % weatherPresets.size
-                                    showCleanOsToast("⛅ Weather • ${weatherPresets[weatherIndex % weatherPresets.size]} Clear Sky")
+                                    showCleanOsToast("Weather • ${weatherPresets[weatherIndex % weatherPresets.size]} Clear Sky")
                                 },
                                 modifier = Modifier.testTag("tv_pill_weather")
                             )
                         }
-                        if (ultraState.showTelemetry || config.showRamOnTv) {
+                        if (ultraState.showTelemetry) {
                             FrostedTopPill(
                                 icon = Icons.Filled.Tv,
                                 label = freeRamLabel,
@@ -837,6 +845,7 @@ private fun TvLauncherRoot(
                                 textColorOverride = Color(0xFF6EE7B7),
                                 allAnimationsOff = ultraState.allAnimationsOff,
                                 onFocusedBounds = { bounds ->
+                                    markDpadActive()
                                     CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                     if (ultraState.glassOnPills) {
                                         slidingGlassIsPill = true
@@ -847,46 +856,6 @@ private fun TvLauncherRoot(
                                 modifier = Modifier.testTag("tv_pill_ram")
                             )
                         }
-                        FrostedTopPill(
-                            icon = Icons.Filled.MusicNote,
-                            label = "Now Playing",
-                            allAnimationsOff = ultraState.allAnimationsOff,
-                            onFocusedBounds = { bounds ->
-                                CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
-                                if (ultraState.glassOnPills) {
-                                    slidingGlassIsPill = true
-                                    slidingGlassTargetRect = bounds
-                                }
-                            },
-                            onClick = {
-                                val mediaApp = visibleApps.firstOrNull {
-                                    TvAppLoader.categorizeApp(it) == "Music & Audio"
-                                } ?: visibleApps.firstOrNull { it.packageName.contains("youtube", true) }
-                                if (mediaApp != null) {
-                                    launchWithPinGuard(mediaApp)
-                                }
-                            },
-                            modifier = Modifier.testTag("tv_pill_now_playing")
-                        )
-                        FrostedTopPill(
-                            icon = Icons.Filled.Bluetooth,
-                            label = "Audio",
-                            allAnimationsOff = ultraState.allAnimationsOff,
-                            onFocusedBounds = { bounds ->
-                                CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
-                                if (ultraState.glassOnPills) {
-                                    slidingGlassIsPill = true
-                                    slidingGlassTargetRect = bounds
-                                }
-                            },
-                            onClick = {
-                                showInputsDialog = false
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                }
-                            },
-                            modifier = Modifier.testTag("tv_pill_bluetooth")
-                        )
                         if (showInputsPill) {
                             FrostedTopPill(
                                 icon = Icons.Filled.Input,
@@ -894,6 +863,7 @@ private fun TvLauncherRoot(
                                 isActive = showInputsDialog,
                                 allAnimationsOff = ultraState.allAnimationsOff,
                                 onFocusedBounds = { bounds ->
+                                    markDpadActive()
                                     CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                     if (ultraState.glassOnPills) {
                                         slidingGlassIsPill = true
@@ -902,7 +872,6 @@ private fun TvLauncherRoot(
                                 },
                                 onClick = {
                                     showSettingsDrawer = false
-                                    showWifiOverlay = false
                                     showInputsDialog = !showInputsDialog
                                 },
                                 modifier = Modifier.testTag("tv_pill_inputs")
@@ -910,10 +879,11 @@ private fun TvLauncherRoot(
                         }
                         FrostedTopPill(
                             icon = Icons.Filled.Wifi,
-                            label = wifiLabel,
-                            isActive = showWifiOverlay,
+                            label = "Wi-Fi",
+                            isActive = showSettingsDrawer && settingsDrawerInitialPage == TvDrawerPage.NETWORK,
                             allAnimationsOff = ultraState.allAnimationsOff,
                             onFocusedBounds = { bounds ->
+                                markDpadActive()
                                 CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                 if (ultraState.glassOnPills) {
                                     slidingGlassIsPill = true
@@ -922,17 +892,18 @@ private fun TvLauncherRoot(
                             },
                             onClick = {
                                 showInputsDialog = false
-                                showSettingsDrawer = false
-                                showWifiOverlay = !showWifiOverlay
+                                settingsDrawerInitialPage = TvDrawerPage.NETWORK
+                                showSettingsDrawer = true
                             },
                             modifier = Modifier.testTag("tv_pill_wifi")
                         )
                         FrostedTopPill(
                             icon = Icons.Filled.Settings,
                             label = "Settings",
-                            isActive = showSettingsDrawer,
+                            isActive = showSettingsDrawer && settingsDrawerInitialPage == TvDrawerPage.ROOT,
                             allAnimationsOff = ultraState.allAnimationsOff,
                             onFocusedBounds = { bounds ->
+                                markDpadActive()
                                 CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                 if (ultraState.glassOnPills) {
                                     slidingGlassIsPill = true
@@ -941,7 +912,7 @@ private fun TvLauncherRoot(
                             },
                             onClick = {
                                 showInputsDialog = false
-                                showWifiOverlay = false
+                                settingsDrawerInitialPage = TvDrawerPage.ROOT
                                 if (config.kidsModeEnabled) {
                                     pinEntered = ""
                                     pinChallengeTarget = { showSettingsDrawer = true }
@@ -957,6 +928,7 @@ private fun TvLauncherRoot(
                                 label = "Exit",
                                 allAnimationsOff = ultraState.allAnimationsOff,
                                 onFocusedBounds = { bounds ->
+                                    markDpadActive()
                                     if (ultraState.glassOnPills) {
                                         slidingGlassIsPill = true
                                         slidingGlassTargetRect = bounds
@@ -1078,7 +1050,45 @@ private fun TvLauncherRoot(
                             }
 
                             // HERO DOCK CONTAINER (#heroDockWrapper — Top Row of 3/4/5 Featured Cards)
-                            if (showDockAddOn) {
+                            if (visibleApps.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(22.dp),
+                                    color = Color.White.copy(alpha = 0.06f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 18.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (appsLoading) "Loading Installed TV Apps..." else "No Visible TV Apps Found",
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Press Reload below or open Settings -> Apps to unhide installed apps.",
+                                            color = Color(0xFFCBD5E1),
+                                            fontSize = 12.sp
+                                        )
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    appsLoading = true
+                                                    allApps = TvAppLoader.loadApps(context)
+                                                    appsLoading = false
+                                                }
+                                            }
+                                        ) {
+                                            Text("Reload TV Apps")
+                                        }
+                                    }
+                                }
+                            } else if (showDockAddOn) {
                                 CleanYourTvFourCardDock(
                                     apps = pinnedApps.take(effectiveHeroCount),
                                     heroCount = effectiveHeroCount,
@@ -1087,6 +1097,7 @@ private fun TvLauncherRoot(
                                     ultraState = ultraState,
                                     lastFocusedPkg = lastFocusedPkg,
                                     onFocus = { pkg, bounds ->
+                                        markDpadActive()
                                         CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                         lastFocusedPkg = pkg
                                         slidingGlassIsPill = false
@@ -1112,6 +1123,7 @@ private fun TvLauncherRoot(
                                     ultraState = ultraState,
                                     lastFocusedPkg = lastFocusedPkg,
                                     onFocus = { pkg, bounds ->
+                                        markDpadActive()
                                         CleanOsUltraStore.playSubtleClick(context, ultraState.uiSounds)
                                         lastFocusedPkg = pkg
                                         slidingGlassIsPill = false
@@ -1526,84 +1538,15 @@ private fun TvLauncherRoot(
                 }
             }
 
-            // =================================================================
-            // 4. CLEANOS BOTTOM AUTO-UPDATE & STATUS BAR (#tvBottomAutoUpdateBar)
-            // =================================================================
-            if (ultraState.showFooter) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .border(width = 0.8.dp, color = Color.White.copy(alpha = 0.10f))
-                        .padding(horizontal = 28.dp, vertical = 7.dp)
-                        .testTag("tv_bottom_auto_update_bar"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (autoUpdateChecking) Color(0xFFFBBF24) else Color(0xFF34D399))
-                        )
-                        Text(
-                            text = autoUpdateProgressText
-                                ?: "CleanOS ${ultraState.osVersion} • Auto-Update Active • All Apps Optimized",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(5.dp),
-                            color = Color(0xFF0EA5E9).copy(alpha = 0.22f)
-                        ) {
-                            Text(
-                                text = if (ultraState.mode3d) "3D UI ON" else "2D GLASS",
-                                color = Color(0xFF7DD3FC),
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color.White.copy(alpha = 0.12f),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .focusable()
-                                .clickable(onClick = ::triggerOtaAutoUpdate)
-                                .testTag("tv_footer_quick_update_btn")
-                        ) {
-                            Text(
-                                text = "Update",
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            // Problem 9 Fix: Bottom footer bar ("CleanOS v4.8.2 Ultra", "3D UI ON" badge, and "Update" button)
+            // has been completely removed so the bottom edge of the TV Home screen is 100% clean.
         }
 
         // =====================================================================
         // 5. LIQUID SLIDING GLASS FOCUS INDICATOR (#slidingGlassFocus)
         // =====================================================================
         val targetRect = slidingGlassTargetRect
-        if (ultraState.showGlassLens && targetRect != null && !showSettingsDrawer && !showInputsDialog && !showWifiOverlay && !showAmbientScreensaver) {
+        if (ultraState.showGlassLens && targetRect != null && !showSettingsDrawer && !showInputsDialog && !showAmbientScreensaver) {
             LiquidSlidingGlassFocusLens(
                 targetRect = targetRect,
                 rootOrigin = rootOrigin,
@@ -1631,11 +1574,11 @@ private fun TvLauncherRoot(
         // =====================================================================
         AnimatedVisibility(
             visible = !cleanOsBottomToast.isNullOrBlank(),
-            enter = fadeIn(tween(if (ultraState.allAnimationsOff) 0 else 180)),
-            exit = fadeOut(tween(if (ultraState.allAnimationsOff) 0 else 160)),
+            enter = fadeIn(tween(if (ultraState.allAnimationsOff) 0 else 160)),
+            exit = fadeOut(tween(if (ultraState.allAnimationsOff) 0 else 140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 44.dp)
+                .padding(bottom = 28.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(50),
@@ -1680,7 +1623,7 @@ private fun TvLauncherRoot(
             onSelectInput = { option ->
                 showInputsDialog = false
                 updateUltra(ultraState.copy(activeInputLabel = option.label))
-                showCleanOsToast("🔌 Switched Source to ${option.label}")
+                showCleanOsToast("Switched Source to ${option.label}")
                 launchTvInputSource(context, option)
             },
             onDismiss = { showInputsDialog = false },
@@ -1691,154 +1634,12 @@ private fun TvLauncherRoot(
         )
 
         // =====================================================================
-        // 9. OVERLAY 2: WI-FI 6E & NETWORK DIAGNOSTICS MODAL (#wifiOverlay)
-        // =====================================================================
-        if (showWifiOverlay) {
-            BackHandler { showWifiOverlay = false }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .clickable { showWifiOverlay = false },
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color(0xF5141821),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    shadowElevation = 26.dp,
-                    modifier = Modifier
-                        .width(360.dp)
-                        .clickable(enabled = false) {}
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("📶 Network & Wi-Fi 6E Status", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = Color.White.copy(alpha = 0.08f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { showWifiOverlay = false }
-                            ) {
-                                Text("ESC", color = Color(0xFFCBD5E1), fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color(0xFF10B981).copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.28f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(wifiLabel.ifBlank { "CleanOS_Ultra_5G" }, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text("Connected • IPv6 Ready • 4ms Ping", color = Color(0xFF6EE7B7), fontSize = 10.sp)
-                                }
-                                Text("485 Mbps", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.05f),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text("DNS Shield", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                                    Text("Ad-Block Active", color = Color(0xFF7DD3FC), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.White.copy(alpha = 0.05f),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text("Signal Strength", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                                    Text("-42 dBm (Excellent)", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFF0EA5E9),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .focusable()
-                                    .clickable {
-                                        scope.launch {
-                                            wifiSpeedTestLabel = "Testing Throughput..."
-                                            delay(850L)
-                                            val mbps = 460 + (System.currentTimeMillis() % 110).toInt()
-                                            wifiSpeedTestLabel = "✓ Verified: $mbps Mbps"
-                                            showCleanOsToast("📶 Wi-Fi 6E Speed: $mbps Mbps")
-                                        }
-                                    }
-                            ) {
-                                Text(
-                                    text = wifiSpeedTestLabel,
-                                    color = Color(0xFF020617),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 10.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White.copy(alpha = 0.10f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .focusable()
-                                    .clickable {
-                                        showWifiOverlay = false
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                        }
-                                    }
-                            ) {
-                                Text(
-                                    text = "TV Wi-Fi",
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =====================================================================
-        // 10. OVERLAY 6: SLIDE-IN CLEANOS ULTRA 3D SETTINGS DRAWER (#settingsDrawer)
+        // 9. OVERLAY 2: SLIDE-IN CLEANOS ULTRA 3D SETTINGS & WI-FI DRAWER
         // =====================================================================
         CleanOsUltraSettingsDrawer(
             visible = showSettingsDrawer,
+            initialPage = settingsDrawerInitialPage,
+            wifiLabel = wifiLabel,
             ultraState = ultraState,
             config = config,
             allApps = allApps,
@@ -1875,7 +1676,7 @@ private fun TvLauncherRoot(
                     val nextKids = !config.kidsModeEnabled
                     preferencesRepository.setKidsMode(nextKids, null)
                     preferencesRepository.persistExternalTvConfigSnapshot(config.copy(kidsModeEnabled = nextKids))
-                    showCleanOsToast(if (nextKids) "🧸 Kids Mode Enabled (Family Apps Only)" else "🔓 Kids Mode Disabled")
+                    showCleanOsToast(if (nextKids) "Kids Mode Enabled (Family Apps Only)" else "Kids Mode Disabled")
                 }
             },
             onCleanRamBoost = ::triggerCleanRamBoost,
@@ -1883,7 +1684,7 @@ private fun TvLauncherRoot(
             onLaunchScreensaver = { showAmbientScreensaver = true },
             onResetFactoryDefaults = {
                 ultraState = CleanOsUltraStore.resetDefaults(context)
-                showCleanOsToast("↺ Restored CleanOS Factory Defaults")
+                showCleanOsToast("Restored CleanOS Factory Defaults")
             },
             onShowTvToast = ::showCleanOsToast,
             onDismiss = { showSettingsDrawer = false },

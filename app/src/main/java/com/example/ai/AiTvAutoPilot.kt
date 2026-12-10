@@ -29,13 +29,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val TAG = "AiTvAutoPilot"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val DEFAULT_DIRECT_GEMINI_ENDPOINT =
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+private const val PRIMARY_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 28_000L
+private const val PREFS_GEMINI_CACHE = "mytv_gemini_model_cache"
+private const val KEY_CACHED_WORKING_MODEL = "cached_working_gemini_model"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val MODEL_NOT_FOUND_REGEX = Regex("\\b404\\b|not_found|no longer available|not found|unsupported model|does not exist", RegexOption.IGNORE_CASE)
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
     "overloaded",
@@ -57,21 +57,66 @@ data class AiTvAction(
 data class AiAutoPilotPlan(
     val reply: String,
     val actions: List<AiTvAction>,
-    val providerLabel: String = "Firebase AI"
+    val providerLabel: String = "Firebase AI",
+    val autoFixExplanation: String? = null
 )
 
 /**
- * Tiered AI TV Auto-Pilot Engine:
- * 1. Primary: Firebase AI Logic (`Firebase.ai` with `gemini-4-hydrogen` LOW + `gemini-3.5-flash-lite` MINIMAL failover).
- * 2. Secondary: Optional end-user Gemini API key / custom endpoint configured in Quick Settings.
- * 3. Tertiary: Fast deterministic English & Hinglish TV Command Engine when offline or unconfigured.
+ * Tiered AI TV Auto-Pilot Engine with 5-Model Fallback & AI Self-Healing (Problem 7 & Problem 8):
+ * 1. Exact 5-model fallback order:
+ *    - "gemini-3.1-flash-lite"
+ *    - "gemini-3.5-flash-lite"
+ *    - "gemini-2.5-flash"
+ *    - "gemini-2.0-flash"
+ *    - "gemini-flash-latest"
+ *    (plus Firebase AI Logic primary model support).
+ * 2. Automatic HTTP 404 / NOT_FOUND self-healing: advances to the next model in the list,
+ *    caches the working model in SharedPreferences for future requests, and if all 5 listed
+ *    models return 404 when a user API key is set, queries `/v1beta/models` to auto-discover
+ *    available `generateContent` models.
+ * 3. Plain-English AI error explainer via `AiAutoFixEngine` and deterministic offline fallback.
  */
 class AiTvAutoPilot {
+
+    companion object {
+        /**
+         * Problem 8: Exact 5-model fallback order required for Gemini client calls.
+         */
+        val GEMINI_MODEL_FALLBACK_ORDER = listOf(
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-flash-latest"
+        )
+    }
+
+    @Volatile
+    private var inMemoryWorkingModel: String? = null
+
+    private fun buildOrderedModelList(context: Context): List<String> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_GEMINI_CACHE, Context.MODE_PRIVATE)
+        val cached = inMemoryWorkingModel ?: prefs.getString(KEY_CACHED_WORKING_MODEL, null)
+        return if (!cached.isNullOrBlank()) {
+            (listOf(cached) + GEMINI_MODEL_FALLBACK_ORDER).distinct()
+        } else {
+            GEMINI_MODEL_FALLBACK_ORDER
+        }
+    }
+
+    private fun saveWorkingModel(context: Context, modelName: String) {
+        inMemoryWorkingModel = modelName
+        context.applicationContext
+            .getSharedPreferences(PREFS_GEMINI_CACHE, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CACHED_WORKING_MODEL, modelName)
+            .apply()
+    }
 
     private val actionPlanSchema = Schema.obj(
         properties = mapOf(
             "reply" to Schema.string(
-                description = "Friendly, concise confirmation message explaining what will be executed (reply in the same language as the user: English or Hinglish/Hindi)."
+                description = "Friendly, concise confirmation message explaining what will be executed (reply in the same language as the user: English or Hinglish/Hindi). Do not use text emojis."
             ),
             "actions" to Schema.array(
                 description = "Ordered list of executable actions to perform automatically on the phone and connected Android TV.",
@@ -120,9 +165,10 @@ class AiTvAutoPilot {
         val sampleWallpapers = WallpaperCatalog.ALL_WALLPAPERS.joinToString(", ") { "${it.id} (${it.name})" }
         val sampleThemes = ThemeCatalog.ALL_THEMES.joinToString(", ") { "${it.id} (${it.name})" }
         """
-        You are My TV AI Auto-Pilot, an intelligent Android TV automation assistant built inside the My TV controller app.
-        When the user asks to install a GitHub repo on their TV, install a wallpaper, change theme, enable cartoon style, switch TV home look (Aurora, Classic, Glass, Scenes, Apple TV), clean ads/bloat, speed up the TV, block ads with Private DNS, open apps or URLs, take a screenshot, run macros, enable Kids Mode, or control the TV, ALWAYS emit concrete executable actions in the `actions` array so the app executes them immediately over ADB.
-        Respond in the same language the user used (English or Hindi/Hinglish). Keep `reply` warm, clear, and concise (1-2 sentences).
+        You are My TV AI Auto-Pilot, an intelligent Android TV automation and self-healing assistant built inside the My TV controller app.
+        When the user asks to install the official CleanYourTV GitHub repo (https://github.com/Gathin23/cleanyourtv.git) on their TV, install a wallpaper, change theme, enable cartoon style, switch TV home look (Aurora, Classic, Glass, Scenes, Apple TV), clean ads/bloat, speed up the TV, block ads with Private DNS, open apps or URLs, take a screenshot, run macros, enable Kids Mode, or control the TV, ALWAYS emit concrete executable actions in the `actions` array so the app executes them immediately over ADB.
+        If the user asks you to explain an error or fix a problem, explain the cause and exact steps in clear, simple English.
+        Do NOT include Unicode emojis in your response text.
 
         Available Wallpaper IDs (54 total): $sampleWallpapers
         Available Theme IDs (54 total): $sampleThemes
@@ -140,68 +186,45 @@ class AiTvAutoPilot {
         """.trimIndent()
     }
 
-    private fun buildModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
+    private fun buildFirebaseModel(modelName: String): GenerativeModel {
+        val useThinking = modelName.startsWith("gemini-4") || modelName.startsWith("gemini-3")
+        return Firebase.ai.generativeModel(
             modelName = modelName,
             systemInstruction = content { text(systemPromptText) },
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = actionPlanSchema
                 maxOutputTokens = 4096
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
+                if (useThinking) {
+                    thinkingConfig = thinkingConfig {
+                        thinkingLevel = if (modelName == "gemini-4-hydrogen") ThinkingLevel.LOW else ThinkingLevel.MINIMAL
+                    }
                 }
             }
         )
-
-    private val primaryModel by lazy {
-        // gemini-4-hydrogen rejects MINIMAL with HTTP 400; LOW minimizes latency safely.
-        buildModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
     }
 
-    private val fallbackModel by lazy {
-        buildModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
+    private fun isRetryableOrModelNotFound(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        val msg = e.message.orEmpty()
+        if (MODEL_NOT_FOUND_REGEX.containsMatchIn(msg)) return true
         if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+            val lower = msg.lowercase()
+            if ("app check" in lower) return false
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(lower) ||
+                MODEL_NOT_FOUND_REGEX.containsMatchIn(lower) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { it in lower }
         }
         return false
     }
 
-    private suspend fun <T> runWithFallback(
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
-        }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
-    }
-
     /**
-     * Executes tiered AI planning:
-     * 1) Firebase AI Logic (`Firebase.ai`)
-     * 2) Optional user-configured Gemini API key & endpoint (from Quick Settings)
-     * 3) Fast local Hinglish/English TV Command Engine so TV automation never blocks offline/unconfigured.
+     * Executes tiered AI planning with 5-Model Fallback + `/v1beta/models` Auto-Discovery:
+     * 1) If user configured a Gemini API key in Settings, runs the 5-model fallback order directly
+     *    (and `/v1beta/models` discovery if all 5 return 404).
+     * 2) Otherwise runs Firebase AI Logic across the fallback chain (`gemini-3.1-flash-lite` ->
+     *    `gemini-3.5-flash-lite` -> `gemini-2.5-flash` -> `gemini-2.0-flash` -> `gemini-flash-latest` -> `gemini-4-hydrogen`).
+     * 3) Falls back to the fast local English/Hinglish TV Command Engine + plain-English `AiAutoFixEngine` diagnostic.
      */
     suspend fun planActions(
         context: Context,
@@ -216,79 +239,159 @@ class AiTvAutoPilot {
             User Request: $userPrompt
         """.trimIndent()
 
-        var firebaseFailureNote: String? = null
-
-        // --- TIER 1: Firebase AI Logic (Primary) ---
-        if (ensureFirebaseInitialized(context)) {
-            try {
-                onStreamProgress("Connecting to Firebase AI...")
-                val rawJson = runWithFallback { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(contextualPrompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            onStreamProgress("Firebase AI is preparing TV actions...")
-                        }
-                    }
-                    buffer.toString()
-                }
-                if (rawJson.isNotBlank()) {
-                    return parsePlanJson(rawJson, providerLabel = "Firebase AI")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                firebaseFailureNote = e.localizedMessage ?: e.javaClass.simpleName
-                Log.w(TAG, "Firebase AI unavailable ($firebaseFailureNote); checking fallback tiers", e)
-            }
-        } else {
-            firebaseFailureNote = "Firebase AI not initialized on this APK"
-        }
-
-        // --- TIER 2: Optional User Gemini API Key / Endpoint (Settings) ---
         val cleanKey = customApiKey.trim()
+        val orderedModels = buildOrderedModelList(context)
+        val autoFixNotes = mutableListOf<String>()
+        var lastErrorText: String? = null
+
+        // --- TIER 1: Direct Gemini API with User Settings API Key + 5-Model Fallback + /v1beta/models Auto-Discovery ---
         if (cleanKey.isNotEmpty()) {
+            val customUrl = customEndpoint.trim()
+            val candidateModels = if (customUrl.isNotEmpty() && "/models/" in customUrl) {
+                val extracted = customUrl.substringAfter("/models/").substringBefore(":").trim()
+                if (extracted.isNotEmpty()) (listOf(extracted) + orderedModels).distinct() else orderedModels
+            } else {
+                orderedModels
+            }
+
+            for ((idx, modelName) in candidateModels.withIndex()) {
+                try {
+                    onStreamProgress("Trying Gemini model ${idx + 1}/${candidateModels.size}: $modelName...")
+                    val directJson = callDirectGeminiModel(
+                        apiKey = cleanKey,
+                        modelName = modelName,
+                        contextualPrompt = contextualPrompt
+                    )
+                    if (directJson.isNotBlank()) {
+                        saveWorkingModel(context, modelName)
+                        val healNote = if (autoFixNotes.isNotEmpty()) {
+                            "AI Auto-Fix: Earlier model returned 404; automatically switched to $modelName and cached it."
+                        } else null
+                        return parsePlanJson(
+                            rawJson = directJson,
+                            providerLabel = "Gemini API ($modelName)",
+                            autoFixExplanation = healNote
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: e.javaClass.simpleName
+                    lastErrorText = msg
+                    val is404 = MODEL_NOT_FOUND_REGEX.containsMatchIn(msg)
+                    if (is404) {
+                        val nextModel = candidateModels.getOrNull(idx + 1) ?: "/v1beta/models auto-discovery"
+                        val fixMsg = "Model '$modelName' returned HTTP 404 (not available). Auto-switching to $nextModel..."
+                        autoFixNotes.add(fixMsg)
+                        onStreamProgress("AI Auto-Fix: $fixMsg")
+                        Log.w(TAG, fixMsg)
+                        continue
+                    } else {
+                        autoFixNotes.add("Model '$modelName' error: $msg")
+                    }
+                }
+            }
+
+            // If all 5 listed models failed, query /v1beta/models to auto-discover available generateContent models
             try {
-                onStreamProgress("Auto-Fix: Switching to Direct Gemini API...")
-                val directJson = callDirectGeminiApi(
-                    apiKey = cleanKey,
-                    customEndpoint = customEndpoint.trim(),
-                    contextualPrompt = contextualPrompt
-                )
-                if (directJson.isNotBlank()) {
-                    return parsePlanJson(directJson, providerLabel = "Direct Gemini API")
+                onStreamProgress("AI Auto-Fix: Querying /v1beta/models to discover available Gemini models...")
+                val discoveredModel = discoverAvailableGeminiModel(cleanKey, excluded = candidateModels.toSet())
+                if (!discoveredModel.isNullOrBlank()) {
+                    onStreamProgress("AI Auto-Fix: Discovered '$discoveredModel' via /v1beta/models — retrying...")
+                    val directJson = callDirectGeminiModel(
+                        apiKey = cleanKey,
+                        modelName = discoveredModel,
+                        contextualPrompt = contextualPrompt
+                    )
+                    if (directJson.isNotBlank()) {
+                        saveWorkingModel(context, discoveredModel)
+                        return parsePlanJson(
+                            rawJson = directJson,
+                            providerLabel = "Gemini API ($discoveredModel • Auto-Discovered)",
+                            autoFixExplanation = "AI Auto-Fix: Standard models returned 404. Queried /v1beta/models, discovered '$discoveredModel', and cached it for future requests."
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Direct Gemini API fallback failed: ${e.localizedMessage}", e)
-                firebaseFailureNote = "Direct Gemini API failed: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                lastErrorText = e.localizedMessage ?: e.javaClass.simpleName
+                Log.w(TAG, "/v1beta/models auto-discovery failed: $lastErrorText", e)
             }
         }
 
-        // --- TIER 3: Instant On-Device Hinglish & English TV Command Engine ---
-        onStreamProgress("Auto-Fix: Running Local TV Command Engine...")
+        // --- TIER 2: Firebase AI Logic with Multi-Model Fallback ---
+        if (ensureFirebaseInitialized(context)) {
+            val firebaseModels = (orderedModels + listOf("gemini-4-hydrogen")).distinct()
+            for ((idx, modelName) in firebaseModels.withIndex()) {
+                try {
+                    onStreamProgress("Connecting to Firebase AI ($modelName)...")
+                    val model = buildFirebaseModel(modelName)
+                    val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+                    val rawJson = withTimeout(timeout) {
+                        val buffer = StringBuilder()
+                        model.generateContentStream(contextualPrompt).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                                onStreamProgress("Firebase AI ($modelName) is preparing TV actions...")
+                            }
+                        }
+                        buffer.toString()
+                    }
+                    if (rawJson.isNotBlank()) {
+                        saveWorkingModel(context, modelName)
+                        val healNote = if (autoFixNotes.isNotEmpty()) {
+                            "AI Auto-Fix: Switched to working model '$modelName' after earlier model fallback."
+                        } else null
+                        return parsePlanJson(
+                            rawJson = rawJson,
+                            providerLabel = "Firebase AI ($modelName)",
+                            autoFixExplanation = healNote
+                        )
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    autoFixNotes.add("Model '$modelName' timed out; falling back to next model.")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: e.javaClass.simpleName
+                    lastErrorText = msg
+                    if (isRetryableOrModelNotFound(e)) {
+                        autoFixNotes.add("Model '$modelName' unavailable ($msg); trying next fallback model.")
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+        } else if (lastErrorText == null) {
+            lastErrorText = "Firebase AI not initialized on this APK"
+        }
+
+        // --- TIER 3: Instant On-Device Hinglish & English TV Command Engine + AI Auto-Fix Explainer ---
+        onStreamProgress("AI Auto-Fix: Running Local TV Command Engine...")
+        val diagnosis = if (!lastErrorText.isNullOrBlank()) {
+            AiAutoFixEngine.diagnoseError(lastErrorText)
+        } else null
         return buildLocalFallbackPlan(
             userPrompt = userPrompt,
-            cloudDiagnostic = firebaseFailureNote
+            cloudDiagnostic = diagnosis?.let { "${it.plainEnglishExplanation} Auto-Fix: ${it.autoFixApplied}" } ?: lastErrorText
         )
     }
 
-    private suspend fun callDirectGeminiApi(
+    private suspend fun callDirectGeminiModel(
         apiKey: String,
-        customEndpoint: String,
+        modelName: String,
         contextualPrompt: String
     ): String = withContext(Dispatchers.IO) {
-        val base = customEndpoint.ifBlank { DEFAULT_DIRECT_GEMINI_ENDPOINT }
-        val targetUrl = if ("key=" in base) base else {
-            val sep = if ("?" in base) "&" else "?"
-            "$base${sep}key=$apiKey"
-        }
+        val cleanModel = modelName.removePrefix("models/").trim()
+        val targetUrl = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
         val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 30_000
+            connectTimeout = 14_000
+            readTimeout = 25_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
@@ -313,7 +416,7 @@ class AiTvAutoPilot {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code: ${body.take(180)}")
+                throw IllegalStateException("HTTP $code ($cleanModel): ${body.take(180)}")
             }
             val root = JSONObject(body)
             val candidates = root.optJSONArray("candidates") ?: return@withContext ""
@@ -331,7 +434,56 @@ class AiTvAutoPilot {
         }
     }
 
-    private fun parsePlanJson(rawJson: String, providerLabel: String): AiAutoPilotPlan {
+    /**
+     * Problem 8: Queries `GET /v1beta/models` when all 5 fallback models fail so the app
+     * automatically discovers an available `generateContent` model for the user's API key.
+     */
+    private suspend fun discoverAvailableGeminiModel(
+        apiKey: String,
+        excluded: Set<String>
+    ): String? = withContext(Dispatchers.IO) {
+        val url = "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 15_000
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) return@withContext null
+            val body = conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val root = JSONObject(body)
+            val models = root.optJSONArray("models") ?: return@withContext null
+            val candidates = mutableListOf<String>()
+            for (i in 0 until models.length()) {
+                val m = models.optJSONObject(i) ?: continue
+                val rawName = m.optString("name", "").removePrefix("models/").trim()
+                if (rawName.isBlank() || rawName in excluded) continue
+                val methods = m.optJSONArray("supportedGenerationMethods")
+                var supportsGenerate = false
+                if (methods != null) {
+                    for (j in 0 until methods.length()) {
+                        if (methods.optString(j) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                }
+                if (supportsGenerate && "gemini" in rawName.lowercase() && "vision" !in rawName.lowercase() && "embedding" !in rawName.lowercase()) {
+                    candidates.add(rawName)
+                }
+            }
+            candidates.firstOrNull { "flash" in it } ?: candidates.firstOrNull()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parsePlanJson(
+        rawJson: String,
+        providerLabel: String,
+        autoFixExplanation: String? = null
+    ): AiAutoPilotPlan {
         val cleaned = rawJson.trim()
             .removePrefix("```json")
             .removePrefix("```")
@@ -342,7 +494,12 @@ class AiTvAutoPilot {
         val jsonBody = if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned
 
         val json = JSONObject(jsonBody)
-        val reply = json.optString("reply", "Done!")
+        val rawReply = json.optString("reply", "Done!")
+        val reply = if (!autoFixExplanation.isNullOrBlank()) {
+            "$rawReply\n($autoFixExplanation)"
+        } else {
+            rawReply
+        }
         val actionsArray = json.optJSONArray("actions")
         val actions = buildList {
             if (actionsArray != null) {
@@ -357,7 +514,12 @@ class AiTvAutoPilot {
                 }
             }
         }
-        return AiAutoPilotPlan(reply = reply, actions = actions, providerLabel = providerLabel)
+        return AiAutoPilotPlan(
+            reply = reply,
+            actions = actions,
+            providerLabel = providerLabel,
+            autoFixExplanation = autoFixExplanation
+        )
     }
 
     /**
@@ -380,13 +542,13 @@ class AiTvAutoPilot {
             actions.add(AiTvAction("RUN_GITHUB_REPO", targetRepo))
         }
 
-        // 2. Wallpaper commands ("Install Cloud Kingdom wallpaper on my TV", "Aurora wallpaper lagao")
+        // 2. Wallpaper commands
         if ("wallpaper" in lower || "background" in lower || "photo" in lower) {
             val wp = WallpaperCatalog.findBestMatch(userPrompt)
             actions.add(AiTvAction("INSTALL_WALLPAPER", wp.id))
         }
 
-        // 3. Theme & Cartoon UI commands ("Switch to Cartoon Bubblegum theme")
+        // 3. Theme & Cartoon UI commands
         if ("theme" in lower || "bubblegum" in lower || "cartoon" in lower || "oled" in lower || "cyberpunk" in lower || "daylight" in lower) {
             if ("cartoon" in lower || "bubblegum" in lower) {
                 actions.add(AiTvAction("TOGGLE_CARTOON_UI", "true"))
@@ -482,15 +644,16 @@ class AiTvAutoPilot {
         }
 
         if (actions.isNotEmpty()) {
-            val reply = if (isHinglish) {
+            val baseReply = if (isHinglish) {
                 "Bilkul! Aapke TV par ${actions.size} action(s) turant execute kar raha hoon — live progress aur Stop & undo active hai."
             } else {
                 "On it! Executing ${actions.size} action(s) on your TV right now with live progress and Stop & undo ready."
             }
             return AiAutoPilotPlan(
-                reply = reply,
+                reply = if (!cloudDiagnostic.isNullOrBlank()) "$baseReply\n($cloudDiagnostic)" else baseReply,
                 actions = actions,
-                providerLabel = "Local TV Engine"
+                providerLabel = "Local TV Engine + AI Auto-Fix",
+                autoFixExplanation = cloudDiagnostic
             )
         }
 
@@ -498,22 +661,23 @@ class AiTvAutoPilot {
         val greeting = listOf("hi", "hii", "hello", "hey", "namaste", "help").any { lower.trim() == it || lower.startsWith("$it ") }
         val reply = if (greeting) {
             if (isHinglish) {
-                "Namaste! Main aapka My TV Auto-Pilot hoon. Aap bol ya likh sakte hain: \"Mere phone me GitHub repo install karo aur TV me ADB se auto install kar do\", \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", ya \"Clean ads & turn on AdGuard DNS\"."
+                "Namaste! Main aapka My TV Auto-Pilot hoon. Aap bol ya likh sakte hain: \"Install official CleanYourTV repo https://github.com/Gathin23/cleanyourtv.git\", \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", ya \"Clean ads & turn on AdGuard DNS\"."
             } else {
-                "Hi! I'm your My TV Auto-Pilot. Try asking me to \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", \"Clean ads & turn on AdGuard DNS\", or \"Run GitHub repo cleanyourtv on my TV\" — and I'll execute it live over ADB."
+                "Hi! I'm your My TV Auto-Pilot. Try asking me to \"Install official CleanYourTV repo https://github.com/Gathin23/cleanyourtv.git\", \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", or \"Clean ads & turn on AdGuard DNS\" — and I'll execute it live over ADB."
             }
         } else {
             buildString {
-                append("Ready to automate your TV! Try a direct command like \"Install Cloud Kingdom wallpaper\", \"Switch to Cartoon Bubblegum theme\", \"Clean ads & turn on AdGuard DNS\", or \"Run GitHub repo on my TV\".")
+                append("Ready to automate your TV! Try a direct command like \"Install official CleanYourTV repo\", \"Install Cloud Kingdom wallpaper\", \"Switch to Cartoon Bubblegum theme\", or \"Clean ads & turn on AdGuard DNS\".")
                 if (!cloudDiagnostic.isNullOrBlank()) {
-                    append("\n(Cloud AI note: $cloudDiagnostic — you can also add a Gemini API key in Settings.)")
+                    append("\n(AI Auto-Fix Diagnostic: $cloudDiagnostic)")
                 }
             }
         }
         return AiAutoPilotPlan(
             reply = reply,
             actions = emptyList(),
-            providerLabel = "Local TV Engine"
+            providerLabel = "Local TV Engine + AI Auto-Fix",
+            autoFixExplanation = cloudDiagnostic
         )
     }
 }

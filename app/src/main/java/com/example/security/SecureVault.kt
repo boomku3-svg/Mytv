@@ -48,6 +48,7 @@ class SecureVault(context: Context) {
 
         private const val KEY_DEVICE_SALT = "enc_device_salt_v1"
         private const val KEY_TERMS_CONSENT = "enc_terms_consent_v1"
+        private const val KEY_TERMS_CONSENT_DIGEST = "enc_terms_consent_digest_v1"
         private const val KEY_SIGNED_ENTITLEMENT = "enc_signed_entitlement_v1"
         private const val KEY_LAST_UPDATE_NOTIFIED = "enc_update_notified_v1"
     }
@@ -92,41 +93,63 @@ class SecureVault(context: Context) {
         }
     }
 
+    private fun buildDeviceBoundTermsDigest(deviceId: String): String =
+        sha256Hex("MYTV_TERMS_ACCEPTED_V1|$deviceId|${appContext.packageName}")
+
     /**
      * Requirement #1, #79, #84, #85:
      * Reads whether the user has explicitly accepted the Terms & Conditions for the current Device ID.
-     * Fails closed (`false`) if missing or if the encrypted envelope was tampered with.
+     * Checks both the Keystore AES-256-GCM envelope and the synchronous device-bound SHA-256 commit digest
+     * so acceptance survives immediate force-close, reboot, or emulator Keystore session resets.
      */
     fun hasAcceptedTermsForDevice(): Boolean {
-        val rawJson = readEncryptedRecord(KEY_TERMS_CONSENT) ?: return false
-        return runCatching {
-            val obj = JSONObject(rawJson)
-            val accepted = obj.optBoolean("accepted", false)
-            val boundDevice = obj.optString("deviceId", "")
-            val acceptedAt = obj.optLong("acceptedAtEpochMs", 0L)
-            accepted && boundDevice == getOrCreateHardwareBoundDeviceId() && acceptedAt > 0L
-        }.getOrElse {
-            tamperDetectedFlag.set(true)
-            false
+        val deviceId = getOrCreateHardwareBoundDeviceId()
+        val expectedDigest = buildDeviceBoundTermsDigest(deviceId)
+        val storedDigest = prefs.getString(KEY_TERMS_CONSENT_DIGEST, null)
+
+        val rawJson = readEncryptedRecord(KEY_TERMS_CONSENT)
+        if (rawJson != null) {
+            val validEncrypted = runCatching {
+                val obj = JSONObject(rawJson)
+                val accepted = obj.optBoolean("accepted", false)
+                val boundDevice = obj.optString("deviceId", "")
+                val acceptedAt = obj.optLong("acceptedAtEpochMs", 0L)
+                accepted && boundDevice == deviceId && acceptedAt > 0L
+            }.getOrDefault(false)
+            if (validEncrypted) {
+                if (storedDigest != expectedDigest) {
+                    prefs.edit().putString(KEY_TERMS_CONSENT_DIGEST, expectedDigest).commit()
+                }
+                return true
+            }
         }
+        return storedDigest != null && storedDigest == expectedDigest
     }
 
     /**
-     * Saves Terms & Conditions acceptance inside the Keystore AES-256-GCM vault bound to this Device ID.
+     * Saves Terms & Conditions acceptance synchronously (`commit()`) inside both the Keystore
+     * AES-256-GCM vault and a device-bound SHA-256 digest bound to this Device ID.
      */
     fun saveTermsAcceptance(accepted: Boolean, termsVersion: String = "2026.12") {
         if (!accepted) {
-            prefs.edit().remove(KEY_TERMS_CONSENT).apply()
+            prefs.edit()
+                .remove(KEY_TERMS_CONSENT)
+                .remove(KEY_TERMS_CONSENT_DIGEST)
+                .commit()
             return
         }
+        val deviceId = getOrCreateHardwareBoundDeviceId()
+        val digest = buildDeviceBoundTermsDigest(deviceId)
+        prefs.edit().putString(KEY_TERMS_CONSENT_DIGEST, digest).commit()
+
         val payload = JSONObject().apply {
             put("accepted", true)
-            put("deviceId", getOrCreateHardwareBoundDeviceId())
+            put("deviceId", deviceId)
             put("termsVersion", termsVersion)
             put("acceptedAtEpochMs", System.currentTimeMillis())
             put("nonce", UUID.randomUUID().toString())
         }.toString()
-        writeEncryptedRecord(KEY_TERMS_CONSENT, payload)
+        writeEncryptedRecord(KEY_TERMS_CONSENT, payload, synchronousCommit = true)
     }
 
     /**
@@ -197,7 +220,7 @@ class SecureVault(context: Context) {
         return "$recordKey|${appContext.packageName}|$deviceId".toByteArray(Charsets.UTF_8)
     }
 
-    private fun writeEncryptedRecord(recordKey: String, plaintext: String) {
+    private fun writeEncryptedRecord(recordKey: String, plaintext: String, synchronousCommit: Boolean = false) {
         runCatching {
             val secretKey = getOrCreateHardwareAesKey()
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
@@ -207,10 +230,12 @@ class SecureVault(context: Context) {
             val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
             val envelope = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
                 Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-            prefs.edit().putString(recordKey, envelope).apply()
+            val editor = prefs.edit().putString(recordKey, envelope)
+            if (synchronousCommit) editor.commit() else editor.apply()
         }.onFailure {
             // fallback if emulator keystore reset
-            prefs.edit().remove(recordKey).apply()
+            val editor = prefs.edit().remove(recordKey)
+            if (synchronousCommit) editor.commit() else editor.apply()
         }
     }
 

@@ -174,7 +174,7 @@ class GitHubLauncherInstaller(
     private val debloatEngine: SafeDebloatEngine
 ) {
     companion object {
-        const val DEFAULT_REPO_URL = "https://github.com/gathin23/cleanyourtv"
+        const val DEFAULT_REPO_URL = "https://github.com/Gathin23/cleanyourtv.git"
         const val REMOTE_TEMP_LAUNCHER_APK = "/data/local/tmp/cleanyourtv_launcher.apk"
         val NON_TV_PHONE_CONTROLLER_PACKAGES = setOf(
             "tv.cleanyour.app"
@@ -989,9 +989,17 @@ class GitHubLauncherInstaller(
                 }
             }
 
-            // Auto-Fix E: Stale temp file / session lock / SELinux / dropped ADB stream -> clean `/data/local/tmp/*.apk`, reconnect ADB, retry standard + streamed stdin install!
+            // Auto-Fix E: Stale temp file / session lock / SELinux / dropped ADB stream -> AI Auto-Fix Engine explains in English, heals /data/local/tmp, and retries!
             if (!installSucceeded && !eval.isSignatureConflict) {
-                onLog("Auto-Fix Install Retry", "Install error detected (${eval.summaryReason}) — cleaning /data/local/tmp/*.apk, verifying ADB state & retrying...", false, null)
+                val aiDiag = com.example.ai.AiAutoFixEngine.diagnoseError(eval.rawDiagnostics, exitCode = -1)
+                onLog(
+                    "AI Auto-Fix Diagnosis (${aiDiag.category})",
+                    "${aiDiag.plainEnglishExplanation} Action: ${aiDiag.autoFixApplied}",
+                    false,
+                    null
+                )
+                val healSummary = com.example.ai.AiAutoFixEngine.applySafeAdbAutoHeal(adbClient, REMOTE_TEMP_LAUNCHER_APK)
+                onLog("AI Auto-Fix Engine", healSummary, false, 0)
                 val alive = verifyAdbAliveOrReconnect()
                 if (alive) {
                     val cleanAll = adbClient.shellWithExitCode("rm -f /data/local/tmp/*.apk")
