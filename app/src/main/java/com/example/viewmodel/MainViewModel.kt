@@ -19,12 +19,14 @@ import com.example.adb.AllCleanLogLine
 import com.example.adb.AllCleanStepStatus
 import com.example.adb.AllCleanUiState
 import com.example.adb.CleanYourTvEngine
+import com.example.adb.LauncherInstallMode
 import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
 import com.example.adb.TvProStudioEngine
 import com.example.adb.TvProToolbox
 import com.example.adb.connection.TvConnectionManager
 import com.example.addons.AddonRegistry
+import com.example.ai.AiAutoFixEngine
 import com.example.ai.AiTvAction
 import com.example.ai.AiTvAutoPilot
 import com.example.ai.AiWallpaperGenerator
@@ -852,13 +854,114 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun executeAiAction(action: AiTvAction): String {
         val connected = adbClient.isConnected
         return when (action.type) {
-            "RUN_GITHUB_REPO" -> {
+            "RUN_GITHUB_REPO", "INSTALL_MODE_CLEANYOURTV" -> {
                 val repoTarget = action.value.trim().ifBlank { CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
                 preferencesRepository.setGithubRepoUrl(repoTarget)
-                startAllCleanCleanYourTv(repoUrlOverride = repoTarget)
+                startAllCleanCleanYourTv(
+                    repoUrlOverride = repoTarget,
+                    forceBuiltInMyTvLauncher = false,
+                    directMyTvLauncherOnly = false,
+                    installMode = LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
+                )
                 val shortName = CleanYourTvEngine.parseGitHubOwnerRepo(repoTarget)
                     ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
-                "Started Live TV Install ($shortName)"
+                "Started CleanYourTV Zero-Ad Minimalist Install ($shortName)"
+            }
+            "INSTALL_MODE_RESCUE_MYTV" -> {
+                installMyTvLauncherAsDefaultHome()
+                "Started Rescue MyTV 3D Ultra Studio Install"
+            }
+            "INSTALL_MODE_COMBO" -> {
+                installCleanYourTvPlusMyTvLauncher()
+                "Started Combo (CleanYourTV Debloat + Rescue MyTV 3D Ultra) Install"
+            }
+            "RESTORE_DEBLOATED_APPS" -> {
+                if (!connected) return "Connect TV to restore debloated apps"
+                val latestSnapshot = runCatching { tvRepository.restoreSnapshots.first().firstOrNull() }.getOrNull()
+                if (latestSnapshot != null) {
+                    undoEverythingRestore(latestSnapshot)
+                    "Restoring Disabled TV Packages (#${latestSnapshot.id})"
+                } else {
+                    val catalogRules = getSelectedDebloatRules()
+                    var reEnabled = 0
+                    for (rule in catalogRules) {
+                        val res = adbClient.shellWithExitCode("pm enable --user 0 ${rule.packageName} 2>&1 || cmd package enable ${rule.packageName} 2>&1")
+                        if (res.exitCode == 0 || res.output.contains("enabled", ignoreCase = true)) reEnabled++
+                    }
+                    refreshTvApps()
+                    "Re-enabled $reEnabled TV package(s)"
+                }
+            }
+            "WIFI_SCAN_NETWORKS" -> {
+                if (!connected) {
+                    val (_, onWifi, ipLabel) = connectionManager.detectNetworkPosture()
+                    return if (onWifi) "Phone Wi-Fi active ($ipLabel) — connect TV to scan TV SSIDs" else "Phone Wi-Fi is disconnected"
+                }
+                val scanRes = adbClient.shellWithExitCode(
+                    "cmd wifi start-scan >/dev/null 2>&1; cmd wifi list-scan-results 2>/dev/null | head -n 12 || dumpsys wifi | grep -i 'SSID:' | head -n 8"
+                )
+                appendLog("Rescue AI Wi-Fi Scan", scanRes.output.ifBlank { "Wi-Fi scan completed on TV" })
+                "Scanned TV Wi-Fi Networks"
+            }
+            "WIFI_TOGGLE_POWER" -> {
+                val turnOff = action.value.equals("off", ignoreCase = true) || action.value.equals("false", ignoreCase = true)
+                if (!connected) return "Connect TV to toggle TV Wi-Fi"
+                val cmd = if (turnOff) "svc wifi disable" else "svc wifi enable"
+                adbClient.shellWithExitCode(cmd)
+                appendLog("Rescue AI Wi-Fi", "Executed $cmd on TV")
+                if (turnOff) "TV Wi-Fi Disabled" else "TV Wi-Fi Enabled"
+            }
+            "WIFI_CONNECT_SSID" -> {
+                val ssid = action.value.trim()
+                val pass = action.extra.trim()
+                if (ssid.isBlank()) return "Specify Wi-Fi SSID name"
+                if (!connected) return "Connect TV to join Wi-Fi $ssid"
+                val connectCmd = if (pass.isNotBlank()) {
+                    "cmd wifi connect-network \"$ssid\" wpa2 \"$pass\" 2>&1"
+                } else {
+                    "cmd wifi connect-network \"$ssid\" open 2>&1"
+                }
+                val connectRes = adbClient.shellWithExitCode(connectCmd)
+                appendLog("Rescue AI Wi-Fi Connect", "SSID=$ssid -> ${connectRes.output}")
+                "Connecting TV Wi-Fi to $ssid"
+            }
+            "WIFI_CHECK_DIAGNOSTICS" -> {
+                val (posture, onWifi, localIpLabel) = connectionManager.detectNetworkPosture()
+                _uiState.update { it.copy(networkPosture = posture, isWifiConnected = onWifi, localWifiIp = localIpLabel) }
+                if (connected) {
+                    val t = proToolbox.collectLiveTelemetry(::appendLog)
+                    _uiState.update { it.copy(telemetry = t) }
+                    "Wi-Fi ${t.wifiRssiDbm}dBm (${t.wifiBand}) • Phone $localIpLabel"
+                } else {
+                    "Phone Wi-Fi: $localIpLabel (${if (onWifi) "Online" else "Offline"})"
+                }
+            }
+            "WIFI_RESET_STACK" -> {
+                if (!connected) return "Connect TV to reset TV Wi-Fi stack"
+                adbClient.shellWithExitCode("svc wifi disable && sleep 1 && svc wifi enable")
+                appendLog("Rescue AI Wi-Fi Reset", "Reset TV Wi-Fi stack and flushed DNS")
+                "TV Wi-Fi Stack Reset"
+            }
+            "ADB_RECONNECT_AND_HEAL" -> {
+                val targetIp = _uiState.value.connectedTvIp.ifBlank {
+                    runCatching { tvRepository.savedTvs.first().firstOrNull()?.ipAddress.orEmpty() }.getOrDefault("")
+                }
+                val targetPort = _uiState.value.connectedTvPort.takeIf { it > 0 } ?: 5555
+                if (targetIp.isNotBlank()) {
+                    val isReady = adbClient.isConnected || (adbClient.connect(targetIp, targetPort) {} is AdbConnectResult.Connected)
+                    if (isReady) {
+                        val healNote = AiAutoFixEngine.applySafeAdbAutoHeal(adbClient, "/data/local/tmp/mytv_launcher.apk")
+                        appendLog("Rescue AI ADB Auto-Heal", healNote)
+                        _uiState.update { it.copy(connectionStatus = ConnectionStatus.CONNECTED, connectedTvIp = targetIp, connectedTvPort = targetPort) }
+                        "ADB Auto-Healed ($targetIp:$targetPort)"
+                    } else {
+                        startDiscovery(autoConnect = true)
+                        "ADB Heal Scanning LAN for TV"
+                    }
+                } else {
+                    startDiscovery(autoConnect = true)
+                    "Scanning Wi-Fi for Android TV"
+                }
             }
             "INSTALL_WALLPAPER" -> {
                 val wp = WallpaperCatalog.findBestMatch(action.value)
@@ -1774,14 +1877,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun installMyTvLauncherAsDefaultHome() {
         startAllCleanCleanYourTv(
             forceBuiltInMyTvLauncher = true,
-            directMyTvLauncherOnly = true
+            directMyTvLauncherOnly = true,
+            installMode = LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV
         )
     }
 
     fun installCleanYourTvPlusMyTvLauncher() {
         startAllCleanCleanYourTv(
             forceBuiltInMyTvLauncher = true,
-            directMyTvLauncherOnly = false
+            directMyTvLauncherOnly = false,
+            installMode = LauncherInstallMode.INSTALL_MODE_COMBO
         )
     }
 
@@ -1789,7 +1894,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repoUrlOverride: String? = null,
         allowUninstallOnSignatureConflict: Boolean = false,
         forceBuiltInMyTvLauncher: Boolean = false,
-        directMyTvLauncherOnly: Boolean = false
+        directMyTvLauncherOnly: Boolean = false,
+        installMode: LauncherInstallMode = when {
+            directMyTvLauncherOnly -> LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV
+            forceBuiltInMyTvLauncher -> LauncherInstallMode.INSTALL_MODE_COMBO
+            else -> LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
+        }
     ) {
         if (_uiState.value.allCleanState.isRunning) return
         allCleanJob?.cancel()
@@ -1801,15 +1911,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         allCleanJob = viewModelScope.launch {
             preferencesRepository.setGithubRepoUrl(activeRepoUrl)
-            val parsedLabel = when {
-                directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
-                forceBuiltInMyTvLauncher -> {
+            val parsedLabel = when (installMode) {
+                LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV -> "Rescue MyTV (3D Ultra Studio)"
+                LauncherInstallMode.INSTALL_MODE_COMBO -> {
                     val base = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
                         ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
-                    "$base + MyTV Ultra 3D"
+                    "Combo ($base + Rescue MyTV 3D Ultra)"
                 }
-                else -> CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
-                    ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+                LauncherInstallMode.INSTALL_MODE_CLEANYOURTV -> {
+                    val base = CleanYourTvEngine.parseGitHubOwnerRepo(activeRepoUrl)
+                        ?.let { "${it.first}/${it.second}" } ?: "gathin23/cleanyourtv"
+                    "CleanYourTV Official ($base)"
+                }
             }
 
             // Auto-reconnect to last saved TV if currently disconnected
@@ -1829,7 +1942,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentStepTitle = "Reconnecting to ${lastTv.friendlyName}...",
                             repoUrl = activeRepoUrl,
                             repoSourceLabel = parsedLabel,
-                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher)
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher, installMode)
                         )
                     )
                 }
@@ -1863,7 +1976,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             currentStepTitle = "Starting $parsedLabel on $tvLabel...",
                             repoUrl = activeRepoUrl,
                             repoSourceLabel = parsedLabel,
-                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher)
+                            steps = cleanYourTvEngine.initialSteps(parsedLabel, directMyTvLauncherOnly, forceBuiltInMyTvLauncher, installMode)
                         )
                     )
                 }
@@ -1888,6 +2001,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 allowUninstallOnSignatureConflict = allowUninstallOnSignatureConflict,
                 forceBuiltInMyTvLauncher = forceBuiltInMyTvLauncher,
                 directMyTvLauncherOnly = directMyTvLauncherOnly,
+                installMode = installMode,
                 reconnectIfNeeded = {
                     val rec = adbClient.connect(tvIp, tvPort) {}
                     rec is AdbConnectResult.Connected

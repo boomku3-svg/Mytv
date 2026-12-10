@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "My TV"
+rootProject.name = "Rescue MyTV"
 
 include(":app")

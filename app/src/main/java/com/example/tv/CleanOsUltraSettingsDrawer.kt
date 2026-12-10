@@ -48,10 +48,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +64,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -114,9 +119,37 @@ fun CleanOsUltraSettingsDrawer(
     context: Context
 ) {
     var currentPage by remember(visible, initialPage) { mutableStateOf(initialPage) }
+    var lastVisitedCategory by remember(visible) { mutableStateOf(TvDrawerPage.NETWORK) }
     var speedTestStatus by remember { mutableStateOf("Run Live Speed Test") }
     val scope = rememberCoroutineScope()
     val animDuration = if (ultraState.allAnimationsOff) 0 else 180
+
+    val categoryFocusRequesters = remember {
+        TvDrawerPage.entries.associateWith { FocusRequester() }
+    }
+    val subPageFirstItemFocusRequester = remember { FocusRequester() }
+    val masterToggleFocusRequester = remember { FocusRequester() }
+
+    fun navigateToSubPage(target: TvDrawerPage) {
+        if (target != TvDrawerPage.ROOT && target != TvDrawerPage.PRO_STUDIO) {
+            lastVisitedCategory = target
+        }
+        currentPage = target
+    }
+
+    fun handleDrawerBack() {
+        when {
+            currentPage == TvDrawerPage.PRO_STUDIO -> {
+                currentPage = TvDrawerPage.PERSONALIZE
+            }
+            currentPage != TvDrawerPage.ROOT && initialPage == TvDrawerPage.ROOT -> {
+                currentPage = TvDrawerPage.ROOT
+            }
+            else -> {
+                onDismiss()
+            }
+        }
+    }
 
     LaunchedEffect(visible, initialPage) {
         if (visible) {
@@ -124,15 +157,38 @@ fun CleanOsUltraSettingsDrawer(
         }
     }
 
+    // Problem 1 Fix: Programmatically transfer D-Pad focus to the first interactive item
+    // whenever opening the drawer or navigating between ROOT and any nested sub-screen
+    // (Sound, Personalize, 3D Studio, Network, Picture, Apps, Accounts, Remotes, More settings),
+    // and restore focus to the parent category row when returning to ROOT.
+    LaunchedEffect(visible, currentPage) {
+        if (visible) {
+            delay(45L)
+            if (currentPage == TvDrawerPage.ROOT) {
+                val targetCatRequester = categoryFocusRequesters[lastVisitedCategory]
+                    ?: categoryFocusRequesters[TvDrawerPage.NETWORK]
+                val focused = runCatching {
+                    targetCatRequester?.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (!focused) {
+                    runCatching { masterToggleFocusRequester.requestFocus() }
+                }
+            } else {
+                val focused = runCatching {
+                    subPageFirstItemFocusRequester.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (!focused) {
+                    runCatching { masterToggleFocusRequester.requestFocus() }
+                }
+            }
+        }
+    }
+
     if (visible) {
         BackHandler {
-            if (currentPage == TvDrawerPage.PRO_STUDIO) {
-                currentPage = TvDrawerPage.PERSONALIZE
-            } else if (currentPage != TvDrawerPage.ROOT && initialPage == TvDrawerPage.ROOT) {
-                currentPage = TvDrawerPage.ROOT
-            } else {
-                onDismiss()
-            }
+            handleDrawerBack()
         }
     }
 
@@ -146,7 +202,10 @@ fun CleanOsUltraSettingsDrawer(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.54f))
-                    .clickable(onClick = onDismiss)
+                    .focusProperties { canFocus = false }
+                    .pointerInput(Unit) {
+                        detectTapGestures { onDismiss() }
+                    }
             )
         }
 
@@ -164,6 +223,16 @@ fun CleanOsUltraSettingsDrawer(
                 modifier = Modifier
                     .width(420.dp)
                     .fillMaxHeight()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyUp &&
+                            (event.key == Key.Back || event.key == Key.Escape)
+                        ) {
+                            handleDrawerBack()
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     .testTag("tv_settings_glass_drawer")
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -184,13 +253,7 @@ fun CleanOsUltraSettingsDrawer(
                         ) {
                             if (currentPage != TvDrawerPage.ROOT) {
                                 FocusableIconButton(
-                                    onClick = {
-                                        currentPage = if (currentPage == TvDrawerPage.PRO_STUDIO) {
-                                            TvDrawerPage.PERSONALIZE
-                                        } else {
-                                            TvDrawerPage.ROOT
-                                        }
-                                    },
+                                    onClick = ::handleDrawerBack,
                                     allAnimationsOff = ultraState.allAnimationsOff,
                                     testTag = "drawer_back_btn"
                                 ) {
@@ -220,7 +283,7 @@ fun CleanOsUltraSettingsDrawer(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (currentPage == TvDrawerPage.ROOT) "General settings" else "Use D-Pad Up/Down & OK to adjust",
+                                    text = if (currentPage == TvDrawerPage.ROOT) "Rescue MyTV settings" else "Use D-Pad Up/Down & OK to adjust",
                                     color = Color(0xFF94A3B8),
                                     fontSize = 11.sp
                                 )
@@ -253,6 +316,7 @@ fun CleanOsUltraSettingsDrawer(
                         },
                         modifier = Modifier
                             .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .focusRequester(masterToggleFocusRequester)
                             .testTag("toggle_all_animations_off")
                     )
 
@@ -282,24 +346,27 @@ fun CleanOsUltraSettingsDrawer(
                                             title = "Network & Internet",
                                             subtitle = wifiLabel.ifBlank { "Connected • Wi-Fi 6E" },
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.NETWORK },
-                                            testTag = "drawer_cat_network"
+                                            onClick = { navigateToSubPage(TvDrawerPage.NETWORK) },
+                                            testTag = "drawer_cat_network",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.NETWORK]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.SOUND,
                                             title = "Sound",
                                             subtitle = if (ultraState.uiSounds) "UI Click Sounds ON • HDMI eARC" else "UI Sounds Muted",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.SOUND },
-                                            testTag = "drawer_cat_sound"
+                                            onClick = { navigateToSubPage(TvDrawerPage.SOUND) },
+                                            testTag = "drawer_cat_sound",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.SOUND]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.PALETTE,
                                             title = "Picture",
                                             subtitle = "$activeThemeName • Aura ${ultraState.auraIntensity}%",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.PICTURE },
-                                            testTag = "drawer_cat_picture"
+                                            onClick = { navigateToSubPage(TvDrawerPage.PICTURE) },
+                                            testTag = "drawer_cat_picture",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.PICTURE]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.SPARKLE,
@@ -307,40 +374,45 @@ fun CleanOsUltraSettingsDrawer(
                                             subtitle = "$activeLookName • 3D & Glass Studio",
                                             isHighlighted = true,
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.PERSONALIZE },
-                                            testTag = "drawer_cat_personalize"
+                                            onClick = { navigateToSubPage(TvDrawerPage.PERSONALIZE) },
+                                            testTag = "drawer_cat_personalize",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.PERSONALIZE]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.FOLDER,
                                             title = "Apps",
                                             subtitle = "${allApps.size} installed TV apps • Hero Dock order",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.APPS },
-                                            testTag = "drawer_cat_apps"
+                                            onClick = { navigateToSubPage(TvDrawerPage.APPS) },
+                                            testTag = "drawer_cat_apps",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.APPS]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.ACCOUNT,
                                             title = "Accounts & sign-in",
                                             subtitle = "No-Login Device ID Protection Active",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.ACCOUNTS },
-                                            testTag = "drawer_cat_accounts"
+                                            onClick = { navigateToSubPage(TvDrawerPage.ACCOUNTS) },
+                                            testTag = "drawer_cat_accounts",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.ACCOUNTS]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.REMOTE,
                                             title = "Remotes & accessories",
                                             subtitle = "Fast D-Pad Engine • Bluetooth Accessories",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.REMOTES },
-                                            testTag = "drawer_cat_remotes"
+                                            onClick = { navigateToSubPage(TvDrawerPage.REMOTES) },
+                                            testTag = "drawer_cat_remotes",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.REMOTES]
                                         )
                                         ReferenceCategoryRow(
                                             emoji = CustomEmojiType.GEAR,
                                             title = "More settings",
                                             subtitle = "RAM Boost, Screensaver, Kids Mode & Android TV",
                                             allAnimationsOff = ultraState.allAnimationsOff,
-                                            onClick = { currentPage = TvDrawerPage.MORE },
-                                            testTag = "drawer_cat_more"
+                                            onClick = { navigateToSubPage(TvDrawerPage.MORE) },
+                                            testTag = "drawer_cat_more",
+                                            focusRequester = categoryFocusRequesters[TvDrawerPage.MORE]
                                         )
                                     }
                                 }
@@ -402,6 +474,7 @@ fun CleanOsUltraSettingsDrawer(
                                             subtitle = "Measure real-time TV streaming throughput",
                                             badgeText = "TEST",
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            focusRequester = subPageFirstItemFocusRequester,
                                             onClick = {
                                                 scope.launch {
                                                     speedTestStatus = "Testing Throughput..."
@@ -455,6 +528,7 @@ fun CleanOsUltraSettingsDrawer(
                                             leadingEmoji = CustomEmojiType.SOUND,
                                             checked = ultraState.uiSounds,
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            focusRequester = subPageFirstItemFocusRequester,
                                             onToggle = {
                                                 val next = !ultraState.uiSounds
                                                 onUpdateUltraState(ultraState.copy(uiSounds = next))
@@ -505,18 +579,19 @@ fun CleanOsUltraSettingsDrawer(
                                     DrawerSectionCard(title = "12 CLEANOS STUDIO & OLED THEMES") {
                                         val chunked = CleanOsUltraCatalog.THEMES.chunked(2)
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            chunked.forEach { rowItems ->
+                                            chunked.forEachIndexed { rowIdx, rowItems ->
                                                 Row(
                                                     modifier = Modifier.fillMaxWidth(),
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    rowItems.forEach { theme ->
+                                                    rowItems.forEachIndexed { colIdx, theme ->
                                                         val selected = ultraState.cleanOsTheme == theme.id
                                                         FocusableGridCard(
                                                             title = theme.name,
                                                             selected = selected,
                                                             swatchColor = theme.swatch,
                                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                                            focusRequester = if (rowIdx == 0 && colIdx == 0) subPageFirstItemFocusRequester else null,
                                                             onClick = {
                                                                 onUpdateUltraState(ultraState.copy(cleanOsTheme = theme.id))
                                                                 onShowTvToast("Theme: ${theme.name}")
@@ -585,7 +660,8 @@ fun CleanOsUltraSettingsDrawer(
                                         subtitle = "Configure Sliding Glass Lens, 3D Stage & Focus Physics",
                                         badgeText = "STUDIO",
                                         allAnimationsOff = ultraState.allAnimationsOff,
-                                        onClick = { currentPage = TvDrawerPage.PRO_STUDIO }
+                                        focusRequester = subPageFirstItemFocusRequester,
+                                        onClick = { navigateToSubPage(TvDrawerPage.PRO_STUDIO) }
                                     )
                                 }
 
@@ -708,6 +784,7 @@ fun CleanOsUltraSettingsDrawer(
                                             options = CleanOsUltraCatalog.GLASS_STYLES,
                                             selectedId = ultraState.glassStyle,
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            firstItemFocusRequester = subPageFirstItemFocusRequester,
                                             onSelect = { opt ->
                                                 onUpdateUltraState(ultraState.copy(glassStyle = opt.id))
                                                 onShowTvToast("Glass Style: ${opt.name}")
@@ -848,6 +925,7 @@ fun CleanOsUltraSettingsDrawer(
                                         subtitle = "Force stop, clear cache, or uninstall TV apps",
                                         badgeText = "SYSTEM",
                                         allAnimationsOff = ultraState.allAnimationsOff,
+                                        focusRequester = subPageFirstItemFocusRequester,
                                         onClick = {
                                             onDismiss()
                                             runCatching {
@@ -946,6 +1024,7 @@ fun CleanOsUltraSettingsDrawer(
                                             subtitle = "Subscription & settings are bound to your hardware ID",
                                             badgeText = "VERIFIED",
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            focusRequester = subPageFirstItemFocusRequester,
                                             onClick = {
                                                 onShowTvToast("Hardware Device ID Protection Verified")
                                             }
@@ -982,6 +1061,7 @@ fun CleanOsUltraSettingsDrawer(
                                             leadingEmoji = CustomEmojiType.REMOTE,
                                             checked = true,
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            focusRequester = subPageFirstItemFocusRequester,
                                             onToggle = {
                                                 onShowTvToast("Zero-Lag D-Pad Priority Mode is permanently active")
                                             }
@@ -1018,6 +1098,7 @@ fun CleanOsUltraSettingsDrawer(
                                             subtitle = "Free background memory for smoother 60fps navigation",
                                             badgeText = "BOOST",
                                             allAnimationsOff = ultraState.allAnimationsOff,
+                                            focusRequester = subPageFirstItemFocusRequester,
                                             onClick = onCleanRamBoost
                                         )
 
@@ -1077,11 +1158,16 @@ fun CleanOsUltraSettingsDrawer(
     }
 }
 
+private fun isOkOrEnterKey(key: Key): Boolean {
+    return key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
+}
+
 /**
  * Reference Video Category Row:
  * Matches the clean dark right-side settings list in the user's reference video
  * (`Network & Internet`, `Sound`, `Picture`, `Personalize`, `Apps`, `Accounts & sign-in`,
  * `Remotes & accessories`, `More settings`) with a bright cyan/white focus highlight and `1.03x` scale.
+ * Explicitly consumes DPAD_CENTER / Enter so pressing OK enters the category cleanly without redirecting to Home.
  */
 @Composable
 private fun ReferenceCategoryRow(
@@ -1091,7 +1177,8 @@ private fun ReferenceCategoryRow(
     isHighlighted: Boolean = false,
     allAnimationsOff: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    focusRequester: FocusRequester? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
@@ -1118,7 +1205,18 @@ private fun ReferenceCategoryRow(
             .fillMaxWidth()
             .scale(scale)
             .clip(RoundedCornerShape(14.dp))
+            .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key) || event.key == Key.DirectionRight) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onClick()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
             .clickable(onClick = onClick)
             .testTag(testTag)
@@ -1171,10 +1269,12 @@ private fun ReferenceCategoryRow(
 }
 
 /**
- * Problem 3 Fix:
+ * Problem 1 & 3 Fix:
  * High-contrast focusable toggle row with bright `2.2.dp` focus border, `1.03x` scale,
- * and an unmistakable `ON` vs `OFF` pill + thumb indicator that keeps focus locked on the row
- * when the user presses OK / Enter on the TV remote.
+ * and an unmistakable `ON` vs `OFF` pill + thumb indicator.
+ * Intercepts and consumes `Key.DirectionCenter`, `Key.Enter`, and `Key.NumPadEnter` directly
+ * inside `onPreviewKeyEvent` and re-asserts its own `FocusRequester` so pressing OK on the remote
+ * NEVER escapes to the Home screen.
  */
 @Composable
 private fun FocusableDrawerToggleRow(
@@ -1184,9 +1284,12 @@ private fun FocusableDrawerToggleRow(
     checked: Boolean,
     allAnimationsOff: Boolean,
     onToggle: () -> Unit,
+    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val internalRequester = remember { FocusRequester() }
+    val activeRequester = focusRequester ?: internalRequester
     val scale by animateFloatAsState(
         targetValue = if (isFocused && !allAnimationsOff) 1.03f else 1f,
         animationSpec = tween(if (allAnimationsOff) 0 else 110),
@@ -1211,9 +1314,24 @@ private fun FocusableDrawerToggleRow(
             .fillMaxWidth()
             .scale(scale)
             .clip(RoundedCornerShape(12.dp))
+            .focusRequester(activeRequester)
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key)) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onToggle()
+                        runCatching { activeRequester.requestFocus() }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
-            .clickable(onClick = onToggle)
+            .clickable {
+                onToggle()
+                runCatching { activeRequester.requestFocus() }
+            }
     ) {
         Row(
             modifier = Modifier
@@ -1293,9 +1411,9 @@ private fun FocusableDrawerToggleRow(
 }
 
 /**
- * Problem 4 & 5 Fix:
- * Remote-friendly D-Pad Left/Right stepper control with zero overlapping badges or slider tracks.
- * Pressing Left/Right on the TV remote (or clicking `-` / `+`) steps the value cleanly.
+ * Problem 1, 4 & 5 Fix:
+ * Remote-friendly D-Pad Left/Right & OK stepper control with zero overlapping badges or slider tracks.
+ * Pressing Left/Right/OK on the TV remote steps the value cleanly and keeps focus locked on the row.
  */
 @Composable
 private fun FocusableDpadStepperRow(
@@ -1303,9 +1421,12 @@ private fun FocusableDpadStepperRow(
     valueText: String,
     allAnimationsOff: Boolean,
     onStepDown: () -> Unit,
-    onStepUp: () -> Unit
+    onStepUp: () -> Unit,
+    focusRequester: FocusRequester? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val internalRequester = remember { FocusRequester() }
+    val activeRequester = focusRequester ?: internalRequester
     val scale by animateFloatAsState(
         targetValue = if (isFocused && !allAnimationsOff) 1.03f else 1f,
         animationSpec = tween(if (allAnimationsOff) 0 else 110),
@@ -1323,26 +1444,39 @@ private fun FocusableDpadStepperRow(
             .fillMaxWidth()
             .scale(scale)
             .clip(RoundedCornerShape(12.dp))
+            .focusRequester(activeRequester)
             .onFocusChanged { isFocused = it.isFocused }
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    when (event.key) {
-                        Key.DirectionLeft, Key.Minus -> {
+                when {
+                    event.key == Key.DirectionLeft || event.key == Key.Minus -> {
+                        if (event.type == KeyEventType.KeyDown) {
                             onStepDown()
-                            true
+                            runCatching { activeRequester.requestFocus() }
                         }
-                        Key.DirectionRight, Key.Plus, Key.Equals -> {
-                            onStepUp()
-                            true
-                        }
-                        else -> false
+                        true
                     }
-                } else {
-                    false
+                    event.key == Key.DirectionRight || event.key == Key.Plus || event.key == Key.Equals -> {
+                        if (event.type == KeyEventType.KeyDown) {
+                            onStepUp()
+                            runCatching { activeRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    isOkOrEnterKey(event.key) -> {
+                        if (event.type == KeyEventType.KeyUp) {
+                            onStepUp()
+                            runCatching { activeRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    else -> false
                 }
             }
             .focusable()
-            .clickable(onClick = onStepUp)
+            .clickable {
+                onStepUp()
+                runCatching { activeRequester.requestFocus() }
+            }
     ) {
         Row(
             modifier = Modifier
@@ -1360,7 +1494,7 @@ private fun FocusableDpadStepperRow(
                 )
                 if (isFocused) {
                     Text(
-                        text = "Press Left / Right on remote to adjust",
+                        text = "Press Left / Right or OK on remote to adjust",
                         color = Color(0xFF7DD3FC),
                         fontSize = 9.sp
                     )
@@ -1376,7 +1510,11 @@ private fun FocusableDpadStepperRow(
                     color = Color.White.copy(alpha = 0.12f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onStepDown)
+                        .focusProperties { canFocus = false }
+                        .clickable {
+                            onStepDown()
+                            runCatching { activeRequester.requestFocus() }
+                        }
                 ) {
                     Text(
                         text = " - ",
@@ -1406,7 +1544,11 @@ private fun FocusableDpadStepperRow(
                     color = Color.White.copy(alpha = 0.12f),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onStepUp)
+                        .focusProperties { canFocus = false }
+                        .clickable {
+                            onStepUp()
+                            runCatching { activeRequester.requestFocus() }
+                        }
                 ) {
                     Text(
                         text = " + ",
@@ -1428,9 +1570,12 @@ private fun FocusableActionRow(
     subtitle: String,
     badgeText: String,
     allAnimationsOff: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val internalRequester = remember { FocusRequester() }
+    val activeRequester = focusRequester ?: internalRequester
     val scale by animateFloatAsState(
         targetValue = if (isFocused && !allAnimationsOff) 1.03f else 1f,
         animationSpec = tween(if (allAnimationsOff) 0 else 110),
@@ -1448,7 +1593,18 @@ private fun FocusableActionRow(
             .fillMaxWidth()
             .scale(scale)
             .clip(RoundedCornerShape(12.dp))
+            .focusRequester(activeRequester)
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key)) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onClick()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
             .clickable(onClick = onClick)
     ) {
@@ -1508,9 +1664,12 @@ private fun FocusableGridCard(
     activeColor: Color = Color(0xFF38BDF8),
     allAnimationsOff: Boolean,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val internalRequester = remember { FocusRequester() }
+    val activeRequester = focusRequester ?: internalRequester
     val scale by animateFloatAsState(
         targetValue = if (isFocused && !allAnimationsOff) 1.03f else 1f,
         animationSpec = tween(if (allAnimationsOff) 0 else 110),
@@ -1534,9 +1693,24 @@ private fun FocusableGridCard(
         modifier = modifier
             .scale(scale)
             .clip(RoundedCornerShape(10.dp))
+            .focusRequester(activeRequester)
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key)) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onClick()
+                        runCatching { activeRequester.requestFocus() }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
-            .clickable(onClick = onClick)
+            .clickable {
+                onClick()
+                runCatching { activeRequester.requestFocus() }
+            }
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1581,6 +1755,7 @@ private fun FocusableActionChip(
     testTag: String? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val chipRequester = remember { FocusRequester() }
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (isFocused) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.12f),
@@ -1590,7 +1765,18 @@ private fun FocusableActionChip(
         ),
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
+            .focusRequester(chipRequester)
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key)) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onClick()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
             .clickable(onClick = onClick)
             .let { if (testTag != null) it.testTag(testTag) else it }
@@ -1624,6 +1810,16 @@ private fun FocusableIconButton(
             .size(34.dp)
             .clip(CircleShape)
             .onFocusChanged { isFocused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (isOkOrEnterKey(event.key)) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        onClick()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
             .focusable()
             .clickable(onClick = onClick)
             .testTag(testTag)
@@ -1667,22 +1863,24 @@ private fun TwoColumnOptionGrid(
     selectedId: String,
     activeColor: Color = Color(0xFF38BDF8),
     allAnimationsOff: Boolean = false,
+    firstItemFocusRequester: FocusRequester? = null,
     onSelect: (CleanOsOptionItem) -> Unit
 ) {
     val chunked = remember(options) { options.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        chunked.forEach { row ->
+        chunked.forEachIndexed { rowIdx, row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                row.forEach { opt ->
+                row.forEachIndexed { colIdx, opt ->
                     val selected = opt.id == selectedId
                     FocusableGridCard(
                         title = opt.name,
                         selected = selected,
                         activeColor = activeColor,
                         allAnimationsOff = allAnimationsOff,
+                        focusRequester = if (rowIdx == 0 && colIdx == 0) firstItemFocusRequester else null,
                         onClick = { onSelect(opt) },
                         modifier = Modifier.weight(1f)
                     )

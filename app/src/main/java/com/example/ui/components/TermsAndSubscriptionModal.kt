@@ -213,7 +213,7 @@ fun TermsAndSubscriptionModal(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "My TV does not use a traditional email or password login system. Instead, the app uses your encrypted hardware Device ID below to verify whether an active subscription is registered for this device.",
+                            text = "Rescue MyTV does not use a traditional email or password login system. Instead, the app uses your encrypted hardware Device ID below to verify whether an active subscription is registered for this device.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -625,16 +625,16 @@ private fun HardenedFullTermsDialog(
             </style>
         </head>
         <body>
-            <h2>My TV — Full Terms &amp; Conditions</h2>
+            <h2>Rescue MyTV — Full Terms &amp; Conditions</h2>
             <div class="badge">Bound Device ID: $deviceId</div>
             <h3>1. No-Login Device ID Entitlement System</h3>
-            <p>My TV operates without collecting email addresses, passwords, or social logins. To verify whether your device holds an active Premium subscription, the application derives a cryptographic, hardware-bound Device ID stored in the Android Keystore AES-256-GCM vault.</p>
+            <p>Rescue MyTV operates without collecting email addresses, passwords, or social logins. To verify whether your device holds an active Premium subscription, the application derives a cryptographic, hardware-bound Device ID stored in the Android Keystore AES-256-GCM vault.</p>
             <h3>2. Subscription Status &amp; Feature Access</h3>
-            <p>When an active signed entitlement is verified for your Device ID, Premium features (including CleanOS TV Ultra 3D themes, Pro Command Studios, and advanced automation) are unlocked automatically. If no active subscription is found or if a subscription expires, premium features remain locked until upgraded.</p>
+            <p>When an active signed entitlement is verified for your Device ID, Premium features (including Rescue MyTV Ultra 3D themes, Pro Command Studios, and advanced automation) are unlocked automatically. If no active subscription is found or if a subscription expires, premium features remain locked until upgraded.</p>
             <h3>3. Anti-Tamper, Anti-Modification &amp; Anti-Copy Policy</h3>
             <p>You may not reverse-engineer, decompile, re-sign, hook (via Frida, Xposed, LSPosed, Substrate, or Magisk modules), run inside virtual app cloners, or tamper with the encrypted local vault. Any detected integrity violation will immediately terminate the application process.</p>
             <h3>4. Google Play Store Updates &amp; Notifications</h3>
-            <p>With notification permission enabled, My TV alerts you when a new version is published on the Google Play Store so you can keep your security definitions and TV launcher features up to date.</p>
+            <p>With notification permission enabled, Rescue MyTV alerts you when a new version is published on the Google Play Store so you can keep your security definitions and TV launcher features up to date.</p>
         </body>
         </html>
         """.trimIndent()

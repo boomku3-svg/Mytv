@@ -65,7 +65,8 @@ data class CleanOsUltraState(
     val kaliZen: Boolean = false,
     val autoUpdate: Boolean = true,
     val osVersion: String = "v4.9.0 Ultra",
-    val activeInputLabel: String = "Inputs"
+    val activeInputLabel: String = "Inputs",
+    val launcherProfileMode: String = "RESCUE_MYTV_3D_ULTRA"
 )
 
 object CleanOsUltraCatalog {
@@ -271,6 +272,57 @@ object CleanOsUltraStore {
         return def
     }
 
+    /**
+     * Mode 1 (`INSTALL_MODE_CLEANYOURTV`):
+     * Configures the TV Home screen into the Official Zero-Ad Minimalist CleanYourTV layout
+     * (flat 2D glass, zero heavy 3D stage, pure OLED/Midnight backdrop, clean 3-pill top bar,
+     * fast D-pad focus cards).
+     */
+    fun applyCleanYourTvMinimalPreset(context: Context): CleanOsUltraState {
+        val current = load(context)
+        val minimal = current.copy(
+            launcherProfileMode = "CLEANYOURTV_OFFICIAL_MINIMAL",
+            mode3d = false,
+            showGlassLens = false,
+            glassOnPills = false,
+            cleanOsTheme = "theme-oled-kali",
+            pattern = "none",
+            auraIntensity = 18,
+            dynamicAura = false,
+            focusAnim = "anim-subtle",
+            showWeather = false,
+            showTelemetry = false,
+            showFooter = false,
+            heroCount = 4,
+            gridCols = 4
+        )
+        save(context, minimal)
+        return minimal
+    }
+
+    /**
+     * Mode 2 & 3 (`INSTALL_MODE_RESCUE_MYTV` / `INSTALL_MODE_COMBO`):
+     * Configures the TV Home screen into the full Rescue MyTV 3D Ultra Studio layout
+     * (3D spatial stage, liquid sliding glass focus lens, dynamic app-synced aura, and 12 studio themes).
+     */
+    fun applyRescueMyTv3dUltraPreset(context: Context): CleanOsUltraState {
+        val current = load(context)
+        val ultra = current.copy(
+            launcherProfileMode = "RESCUE_MYTV_3D_ULTRA",
+            mode3d = true,
+            showGlassLens = true,
+            glassOnPills = true,
+            cleanOsTheme = current.cleanOsTheme.takeIf { it != "theme-oled-kali" } ?: "theme-walnut-studio",
+            pattern = "pattern-dots",
+            auraIntensity = 58,
+            dynamicAura = true,
+            focusAnim = "anim-elastic",
+            showFooter = false
+        )
+        save(context, ultra)
+        return ultra
+    }
+
     fun playSubtleClick(context: Context, enabled: Boolean) {
         if (!enabled) return
         runCatching {
@@ -318,6 +370,7 @@ object CleanOsUltraStore {
         put("autoUpdate", s.autoUpdate)
         put("osVersion", s.osVersion)
         put("activeInputLabel", s.activeInputLabel)
+        put("launcherProfileMode", s.launcherProfileMode)
     }.toString(2)
 
     private fun parseJson(raw: String): CleanOsUltraState = runCatching {
@@ -361,7 +414,8 @@ object CleanOsUltraStore {
             kaliZen = o.optBoolean("kaliZen", d.kaliZen),
             autoUpdate = o.optBoolean("autoUpdate", d.autoUpdate),
             osVersion = o.optString("osVersion", d.osVersion),
-            activeInputLabel = o.optString("activeInputLabel", d.activeInputLabel)
+            activeInputLabel = o.optString("activeInputLabel", d.activeInputLabel),
+            launcherProfileMode = o.optString("launcherProfileMode", d.launcherProfileMode)
         )
     }.getOrDefault(CleanOsUltraState())
 }

@@ -96,7 +96,8 @@ class AiTvAutoPilot {
 
     private fun buildOrderedModelList(context: Context): List<String> {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_GEMINI_CACHE, Context.MODE_PRIVATE)
-        val cached = inMemoryWorkingModel ?: prefs.getString(KEY_CACHED_WORKING_MODEL, null)
+        val cached = (inMemoryWorkingModel ?: prefs.getString(KEY_CACHED_WORKING_MODEL, null))
+            ?.takeIf { it in GEMINI_MODEL_FALLBACK_ORDER }
         return if (!cached.isNullOrBlank()) {
             (listOf(cached) + GEMINI_MODEL_FALLBACK_ORDER).distinct()
         } else {
@@ -125,6 +126,16 @@ class AiTvAutoPilot {
                         "type" to Schema.enumeration(
                             values = listOf(
                                 "RUN_GITHUB_REPO",
+                                "INSTALL_MODE_CLEANYOURTV",
+                                "INSTALL_MODE_RESCUE_MYTV",
+                                "INSTALL_MODE_COMBO",
+                                "RESTORE_DEBLOATED_APPS",
+                                "WIFI_SCAN_NETWORKS",
+                                "WIFI_TOGGLE_POWER",
+                                "WIFI_CONNECT_SSID",
+                                "WIFI_CHECK_DIAGNOSTICS",
+                                "WIFI_RESET_STACK",
+                                "ADB_RECONNECT_AND_HEAL",
                                 "INSTALL_WALLPAPER",
                                 "SET_THEME",
                                 "TOGGLE_CARTOON_UI",
@@ -149,10 +160,10 @@ class AiTvAutoPilot {
                             description = "Action identifier"
                         ),
                         "value" to Schema.string(
-                            description = "Primary parameter (e.g. GitHub repo URL, wallpaper name/id, theme name/id, true/false, aurora/classic/glass/scenes/hero/grid/focus/sidebar, adguard/cloudflare/quad9/nextdns/off, 0.25/0.5/1.0, app name like YouTube/Netflix/Prime/Hotstar, URL, HOME/BACK/VOL_UP/VOL_DOWN/MUTE/POWER/PLAY_PAUSE/HDMI_1/HDMI_2, or macro id turbo_clean/movie_night/gaming_mode/bedtime)"
+                            description = "Primary parameter (e.g. GitHub repo URL, Wi-Fi SSID or ON/OFF, wallpaper name/id, theme name/id, true/false, aurora/classic/glass/scenes/hero/grid/focus/sidebar, adguard/cloudflare/quad9/nextdns/off, 0.0/0.25/0.5/1.0, app name like YouTube/Netflix/Prime/Hotstar, URL, HOME/BACK/VOL_UP/VOL_DOWN/MUTE/POWER/PLAY_PAUSE/HDMI_1/HDMI_2, or macro id turbo_clean/movie_night/gaming_mode/bedtime)"
                         ),
                         "extra" to Schema.string(
-                            description = "Optional extra value such as a 4-digit parental PIN for TOGGLE_KIDS_MODE"
+                            description = "Optional extra value such as Wi-Fi password for WIFI_CONNECT_SSID or 4-digit parental PIN for TOGGLE_KIDS_MODE"
                         )
                     ),
                     optionalProperties = listOf("extra")
@@ -165,8 +176,13 @@ class AiTvAutoPilot {
         val sampleWallpapers = WallpaperCatalog.ALL_WALLPAPERS.joinToString(", ") { "${it.id} (${it.name})" }
         val sampleThemes = ThemeCatalog.ALL_THEMES.joinToString(", ") { "${it.id} (${it.name})" }
         """
-        You are My TV AI Auto-Pilot, an intelligent Android TV automation and self-healing assistant built inside the My TV controller app.
-        When the user asks to install the official CleanYourTV GitHub repo (https://github.com/Gathin23/cleanyourtv.git) on their TV, install a wallpaper, change theme, enable cartoon style, switch TV home look (Aurora, Classic, Glass, Scenes, Apple TV), clean ads/bloat, speed up the TV, block ads with Private DNS, open apps or URLs, take a screenshot, run macros, enable Kids Mode, or control the TV, ALWAYS emit concrete executable actions in the `actions` array so the app executes them immediately over ADB.
+        You are Rescue AI (Rescue MyTV Auto-Pilot), an intelligent Android TV & Wi-Fi automation and self-healing assistant built inside the Rescue MyTV application.
+        You have full authority to execute Wi-Fi & Network actions, ADB connection & self-healing actions, and all 3 TV Launcher install modes:
+        1. INSTALL_MODE_CLEANYOURTV: Official Ad-Free Minimalist CleanYourTV style from https://github.com/Gathin23/cleanyourtv.git + safe ADB debloat.
+        2. INSTALL_MODE_RESCUE_MYTV: Rescue MyTV 3D Ultra Studio Launcher (sliding glass focus, 29 themes, 3D stage) without disabling any other apps.
+        3. INSTALL_MODE_COMBO: Combo install (full CleanYourTV debloat + AdGuard DNS + speed boost + Rescue MyTV 3D Ultra Studio as default Home).
+        4. Wi-Fi & Network Control: WIFI_SCAN_NETWORKS, WIFI_TOGGLE_POWER (value="on" or "off"), WIFI_CONNECT_SSID (value=SSID, extra=password), WIFI_CHECK_DIAGNOSTICS, WIFI_RESET_STACK, SET_PRIVATE_DNS (value="adguard"/"cloudflare"/"quad9"/"off").
+        5. ADB & Self-Healing: SCAN_AND_CONNECT_TV, ADB_RECONNECT_AND_HEAL, RESTORE_DEBLOATED_APPS.
         If the user asks you to explain an error or fix a problem, explain the cause and exact steps in clear, simple English.
         Do NOT include Unicode emojis in your response text.
 
@@ -174,20 +190,21 @@ class AiTvAutoPilot {
         Available Theme IDs (54 total): $sampleThemes
 
         Rules:
-        - For GitHub repo or CleanYourTV install requests (e.g. "Mere phone me GitHub repo install karo aur TV me ADB se auto install kar do", "install cleanyourtv repo", "run github repo on tv"), emit RUN_GITHUB_REPO with the GitHub URL (default "${CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL}").
-        - For wallpaper requests (e.g. "install aurora wallpaper", "Cloud Kingdom wallpaper on my TV", "wallpaper lagao"), emit INSTALL_WALLPAPER with the best matching wallpaper id.
-        - For theme requests (e.g. "Cartoon Bubblegum theme", "cyberpunk theme", "dark neon theme"), emit SET_THEME with the best matching theme id (and TOGGLE_CARTOON_UI=true if cartoon requested).
-        - For CleanYourTV home look requests (e.g. "Aurora home screen", "Classic look", "Glass look", "Scenes look"), emit SET_LAUNCHER_STYLE with aurora/classic/glass/scenes/hero/grid/focus/sidebar.
-        - For speed/clean requests (e.g. "make TV faster", "clean my TV", "Clean ads & turn on AdGuard DNS", "ads hatao"), emit DEBLOAT_TV, TRIM_CACHE, SET_PRIVATE_DNS (value="adguard"), and/or SET_ANIMATION_SPEED (value="0.25").
-        - For "install my tv launcher on TV", emit INSTALL_MYTV_LAUNCHER (value="true").
-        - For opening apps (YouTube, Netflix, Prime Video, JioHotstar, Hotstar, Spotify, Settings, Play Store, Kodi, Plex), emit OPEN_APP with the app name or package.
-        - For remote commands, emit REMOTE_KEY with HOME, BACK, VOL_UP, VOL_DOWN, MUTE, POWER, PLAY_PAUSE, HDMI_1, HDMI_2, HDMI_3.
+        - For "Install CleanYourTV" / official minimalist ad-free style or GitHub repo https://github.com/Gathin23/cleanyourtv.git, emit INSTALL_MODE_CLEANYOURTV (value="${CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL}").
+        - For "Install Rescue MyTV Launcher" / 3D Ultra Studio only, emit INSTALL_MODE_RESCUE_MYTV (value="true").
+        - For "Install Combo" / "CleanYourTV + Rescue MyTV Launcher", emit INSTALL_MODE_COMBO (value="${CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL}").
+        - For restoring or undoing debloated apps, emit RESTORE_DEBLOATED_APPS (value="true").
+        - For Wi-Fi commands ("scan wifi", "turn on wifi", "connect wifi", "check wifi signal/ip/speed", "reset wifi network"), emit WIFI_SCAN_NETWORKS, WIFI_TOGGLE_POWER, WIFI_CONNECT_SSID, WIFI_CHECK_DIAGNOSTICS, or WIFI_RESET_STACK.
+        - For ADB connection troubleshooting ("fix adb", "reconnect tv", "pair tv"), emit ADB_RECONNECT_AND_HEAL or SCAN_AND_CONNECT_TV.
+        - For wallpaper requests, emit INSTALL_WALLPAPER with the best matching wallpaper id.
+        - For theme requests, emit SET_THEME with the best matching theme id (and TOGGLE_CARTOON_UI=true if cartoon requested).
+        - For speed/clean requests ("make TV faster", "clean my TV", "turn on AdGuard DNS"), emit DEBLOAT_TV, TRIM_CACHE, SET_PRIVATE_DNS (value="adguard"), and/or SET_ANIMATION_SPEED (value="0.25" or "0.5").
         - If the user asks a general TV question or greets you ("hi", "hello"), answer helpfully in `reply` with an empty actions list.
         """.trimIndent()
     }
 
     private fun buildFirebaseModel(modelName: String): GenerativeModel {
-        val useThinking = modelName.startsWith("gemini-4") || modelName.startsWith("gemini-3")
+        val useThinking = modelName.startsWith("gemini-3")
         return Firebase.ai.generativeModel(
             modelName = modelName,
             systemInstruction = content { text(systemPromptText) },
@@ -197,7 +214,7 @@ class AiTvAutoPilot {
                 maxOutputTokens = 4096
                 if (useThinking) {
                     thinkingConfig = thinkingConfig {
-                        thinkingLevel = if (modelName == "gemini-4-hydrogen") ThinkingLevel.LOW else ThinkingLevel.MINIMAL
+                        thinkingLevel = ThinkingLevel.MINIMAL
                     }
                 }
             }
@@ -320,9 +337,9 @@ class AiTvAutoPilot {
             }
         }
 
-        // --- TIER 2: Firebase AI Logic with Multi-Model Fallback ---
+        // --- TIER 2: Firebase AI Logic with Strict 5-Model Fallback Chain ---
         if (ensureFirebaseInitialized(context)) {
-            val firebaseModels = (orderedModels + listOf("gemini-4-hydrogen")).distinct()
+            val firebaseModels = orderedModels
             for ((idx, modelName) in firebaseModels.withIndex()) {
                 try {
                     onStreamProgress("Connecting to Firebase AI ($modelName)...")
@@ -534,12 +551,64 @@ class AiTvAutoPilot {
         val isHinglish = listOf("karo", "lagao", "mera", "mere", "hatao", "chalu", "band", "kholo", "tv me", "krdo", "kar do").any { it in lower }
         val actions = mutableListOf<AiTvAction>()
 
-        // 1. GitHub Repo / CleanYourTV full ADB install
+        // 0. Wi-Fi & Network Control commands
+        when {
+            ("wifi" in lower || "wi-fi" in lower) && ("scan" in lower || "list" in lower || "available" in lower || "networks" in lower) -> {
+                actions.add(AiTvAction("WIFI_SCAN_NETWORKS", "true"))
+            }
+            ("wifi" in lower || "wi-fi" in lower) && ("turn off" in lower || "disable" in lower || "band karo" in lower) -> {
+                actions.add(AiTvAction("WIFI_TOGGLE_POWER", "off"))
+            }
+            ("wifi" in lower || "wi-fi" in lower) && ("turn on" in lower || "enable" in lower || "chalu karo" in lower) -> {
+                actions.add(AiTvAction("WIFI_TOGGLE_POWER", "on"))
+            }
+            ("wifi" in lower || "wi-fi" in lower || "network" in lower) && ("reset" in lower || "flush" in lower || "fix wifi" in lower) -> {
+                actions.add(AiTvAction("WIFI_RESET_STACK", "true"))
+            }
+            ("wifi" in lower || "wi-fi" in lower) && ("status" in lower || "signal" in lower || "speed" in lower || "ip" in lower || "ping" in lower || "check" in lower || "diagnos" in lower) -> {
+                actions.add(AiTvAction("WIFI_CHECK_DIAGNOSTICS", "true"))
+            }
+            ("wifi" in lower || "wi-fi" in lower) && "connect" in lower -> {
+                val ssidMatch = Regex("(?:connect(?:\\s+to)?\\s+(?:wifi|wi-fi)?\\s*)([A-Za-z0-9_.-]+)", RegexOption.IGNORE_CASE)
+                    .find(userPrompt)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                val passMatch = Regex("(?:password|pass|pwd)[:=\\s]+([^\\s]+)", RegexOption.IGNORE_CASE)
+                    .find(userPrompt)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (ssidMatch.isNotEmpty() && !ssidMatch.equals("wifi", true) && !ssidMatch.equals("tv", true)) {
+                    actions.add(AiTvAction("WIFI_CONNECT_SSID", ssidMatch, passMatch))
+                } else {
+                    actions.add(AiTvAction("WIFI_SCAN_NETWORKS", "true"))
+                }
+            }
+        }
+
+        // 0b. ADB Reconnect & Auto-Heal / Restore Debloated Apps
+        if (("adb" in lower || "connection" in lower || "offline" in lower || "unauthorized" in lower) &&
+            ("fix" in lower || "heal" in lower || "reconnect" in lower || "repair" in lower)
+        ) {
+            actions.add(AiTvAction("ADB_RECONNECT_AND_HEAL", "true"))
+        }
+        if (("undo" in lower || "restore" in lower || "re-enable" in lower || "wapas" in lower) &&
+            ("app" in lower || "debloat" in lower || "bloat" in lower || "everything" in lower)
+        ) {
+            actions.add(AiTvAction("RESTORE_DEBLOATED_APPS", "true"))
+        }
+
+        // 1. 3 Distinct Launcher Modes (CleanYourTV Official Minimalist vs Rescue MyTV 3D Ultra vs Combo)
         val githubUrlRegex = Regex("https?://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?")
         val detectedRepoUrl = githubUrlRegex.find(userPrompt)?.value
-        if (detectedRepoUrl != null || "github" in lower || "cleanyourtv" in lower || "clean your tv" in lower || "all clean" in lower) {
-            val targetRepo = detectedRepoUrl ?: CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL
-            actions.add(AiTvAction("RUN_GITHUB_REPO", targetRepo))
+        val wantsCombo = ("combo" in lower) || (("cleanyourtv" in lower || "clean your tv" in lower) && ("rescue" in lower || "mytv" in lower || "my tv" in lower || "3d" in lower))
+        val wantsCleanYourTv = detectedRepoUrl != null || "github" in lower || "cleanyourtv" in lower || "clean your tv" in lower || "all clean" in lower
+        val wantsRescueMyTv = ("rescue mytv" in lower || "mytv launcher" in lower || "3d ultra" in lower || "install launcher" in lower || "home screen install" in lower)
+        when {
+            wantsCombo -> {
+                actions.add(AiTvAction("INSTALL_MODE_COMBO", detectedRepoUrl ?: CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL))
+            }
+            wantsCleanYourTv -> {
+                actions.add(AiTvAction("INSTALL_MODE_CLEANYOURTV", detectedRepoUrl ?: CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL))
+            }
+            wantsRescueMyTv -> {
+                actions.add(AiTvAction("INSTALL_MODE_RESCUE_MYTV", "true"))
+            }
         }
 
         // 2. Wallpaper commands
@@ -567,12 +636,12 @@ class AiTvAutoPilot {
                 actions.add(AiTvAction("SET_LAUNCHER_STYLE", "scenes"))
             ("aurora" in lower || "apple tv" in lower) && ("look" in lower || "home" in lower || "launcher" in lower) ->
                 actions.add(AiTvAction("SET_LAUNCHER_STYLE", "aurora"))
-            "install launcher" in lower || "home screen install" in lower ->
-                actions.add(AiTvAction("INSTALL_MYTV_LAUNCHER", "true"))
         }
 
         // 5. Ads / Bloat / DNS / Cache / Speed
-        if (("clean" in lower || "debloat" in lower || "ads" in lower || "bloat" in lower || "hatao" in lower) && actions.none { it.type == "RUN_GITHUB_REPO" }) {
+        if (("clean" in lower || "debloat" in lower || "ads" in lower || "bloat" in lower || "hatao" in lower) &&
+            actions.none { it.type.startsWith("INSTALL_MODE_") || it.type == "RUN_GITHUB_REPO" }
+        ) {
             actions.add(AiTvAction("DEBLOAT_TV", "true"))
             actions.add(AiTvAction("TRIM_CACHE", "true"))
         }
@@ -588,6 +657,7 @@ class AiTvAutoPilot {
         }
         if ("speed" in lower || "fast" in lower || "0.25" in lower || "0.5" in lower || "animation" in lower || "boost" in lower) {
             val scale = when {
+                "0.0" in lower || "off" in lower -> "0.0"
                 "0.25" in lower -> "0.25"
                 "0.5" in lower -> "0.5"
                 "1.0" in lower || "normal" in lower -> "1.0"
@@ -645,14 +715,14 @@ class AiTvAutoPilot {
 
         if (actions.isNotEmpty()) {
             val baseReply = if (isHinglish) {
-                "Bilkul! Aapke TV par ${actions.size} action(s) turant execute kar raha hoon — live progress aur Stop & undo active hai."
+                "Rescue AI: Aapke TV aur Wi-Fi par ${actions.size} action(s) turant execute kar raha hoon — live progress aur Stop & undo active hai."
             } else {
-                "On it! Executing ${actions.size} action(s) on your TV right now with live progress and Stop & undo ready."
+                "Rescue AI: Executing ${actions.size} action(s) on your TV and Wi-Fi right now with live progress and Stop & undo ready."
             }
             return AiAutoPilotPlan(
                 reply = if (!cloudDiagnostic.isNullOrBlank()) "$baseReply\n($cloudDiagnostic)" else baseReply,
                 actions = actions,
-                providerLabel = "Local TV Engine + AI Auto-Fix",
+                providerLabel = "Rescue AI Local Engine + Auto-Fix",
                 autoFixExplanation = cloudDiagnostic
             )
         }
@@ -661,22 +731,22 @@ class AiTvAutoPilot {
         val greeting = listOf("hi", "hii", "hello", "hey", "namaste", "help").any { lower.trim() == it || lower.startsWith("$it ") }
         val reply = if (greeting) {
             if (isHinglish) {
-                "Namaste! Main aapka My TV Auto-Pilot hoon. Aap bol ya likh sakte hain: \"Install official CleanYourTV repo https://github.com/Gathin23/cleanyourtv.git\", \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", ya \"Clean ads & turn on AdGuard DNS\"."
+                "Namaste! Main Rescue AI (Rescue MyTV Auto-Pilot) hoon. Aap bol sakte hain: \"Install CleanYourTV official ad-free mode\", \"Install Rescue MyTV 3D Ultra Launcher\", \"Install Combo\", \"Scan Wi-Fi networks\", \"Check Wi-Fi signal & speed\", ya \"Clean ads & turn on AdGuard DNS\"."
             } else {
-                "Hi! I'm your My TV Auto-Pilot. Try asking me to \"Install official CleanYourTV repo https://github.com/Gathin23/cleanyourtv.git\", \"Install Cloud Kingdom wallpaper on my TV\", \"Switch to Cartoon Bubblegum theme\", or \"Clean ads & turn on AdGuard DNS\" — and I'll execute it live over ADB."
+                "Hi! I'm Rescue AI (Rescue MyTV Auto-Pilot). Ask me to \"Install CleanYourTV official ad-free mode\", \"Install Rescue MyTV 3D Ultra Launcher\", \"Install Combo\", \"Scan Wi-Fi networks\", \"Check Wi-Fi signal & speed\", or \"Clean ads & turn on AdGuard DNS\" — and I'll execute it live."
             }
         } else {
             buildString {
-                append("Ready to automate your TV! Try a direct command like \"Install official CleanYourTV repo\", \"Install Cloud Kingdom wallpaper\", \"Switch to Cartoon Bubblegum theme\", or \"Clean ads & turn on AdGuard DNS\".")
+                append("Rescue AI is ready! Try commands like \"Install CleanYourTV official ad-free style\", \"Install Rescue MyTV 3D Ultra Launcher\", \"Install Combo\", \"Check Wi-Fi signal & speed\", or \"Clean ads & turn on AdGuard DNS\".")
                 if (!cloudDiagnostic.isNullOrBlank()) {
-                    append("\n(AI Auto-Fix Diagnostic: $cloudDiagnostic)")
+                    append("\n(Rescue AI Auto-Fix: $cloudDiagnostic)")
                 }
             }
         }
         return AiAutoPilotPlan(
             reply = reply,
             actions = emptyList(),
-            providerLabel = "Local TV Engine + AI Auto-Fix",
+            providerLabel = "Rescue AI Local Engine + Auto-Fix",
             autoFixExplanation = cloudDiagnostic
         )
     }

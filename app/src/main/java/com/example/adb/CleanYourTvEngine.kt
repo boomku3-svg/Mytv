@@ -18,6 +18,12 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+enum class LauncherInstallMode {
+    INSTALL_MODE_CLEANYOURTV,
+    INSTALL_MODE_RESCUE_MYTV,
+    INSTALL_MODE_COMBO
+}
+
 enum class AllCleanStepStatus {
     PENDING,
     RUNNING,
@@ -150,26 +156,44 @@ class CleanYourTvEngine(
     fun initialSteps(
         repoLabel: String = "gathin23/cleanyourtv",
         directMyTvLauncherOnly: Boolean = false,
-        forceBuiltInMyTvLauncher: Boolean = false
+        forceBuiltInMyTvLauncher: Boolean = false,
+        installMode: LauncherInstallMode = when {
+            directMyTvLauncherOnly -> LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV
+            forceBuiltInMyTvLauncher -> LauncherInstallMode.INSTALL_MODE_COMBO
+            else -> LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
+        }
     ): List<AllCleanStep> = listOf(
         AllCleanStep(0, "Verify ADB & save pre-change restore point"),
         AllCleanStep(
             1,
-            when {
-                directMyTvLauncherOnly -> "Prepare Built-In MyTV CleanOS Ultra 3D Launcher APK"
-                forceBuiltInMyTvLauncher -> "Inspect CleanYourTV ($repoLabel) & prepare MyTV Ultra 3D APK"
-                else -> "Inspect GitHub repo & acquire launcher APK ($repoLabel)"
+            when (installMode) {
+                LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV ->
+                    "Prepare Rescue MyTV 3D Ultra Studio Launcher APK"
+                LauncherInstallMode.INSTALL_MODE_COMBO ->
+                    "Inspect CleanYourTV ($repoLabel) & prepare Rescue MyTV 3D Ultra APK"
+                LauncherInstallMode.INSTALL_MODE_CLEANYOURTV ->
+                    "Inspect Official CleanYourTV GitHub ($repoLabel) & prepare Ad-Free Minimalist Home"
             }
         ),
         AllCleanStep(2, "Push APK to TV, run pm install & clean temp"),
         AllCleanStep(3, "Verify package, set default Home & launch on TV"),
         AllCleanStep(
             4,
-            if (directMyTvLauncherOnly) "Post-install (a): Preserve apps (Direct Launcher Mode)"
-            else "Post-install (a): Disable selected bloat packages"
+            if (installMode == LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV)
+                "Post-install (a): Preserve all installed TV apps (Direct Rescue MyTV Mode)"
+            else
+                "Post-install (a): Safe CleanYourTV debloat & ad service removal"
         ),
-        AllCleanStep(5, "Post-install (b): Apply Private DNS & cache trim"),
-        AllCleanStep(6, "Post-install (c): Sync CleanOS Ultra 3D, look, theme & wallpaper"),
+        AllCleanStep(5, "Post-install (b): Apply AdGuard Private DNS, animation speed & cache trim"),
+        AllCleanStep(
+            6,
+            when (installMode) {
+                LauncherInstallMode.INSTALL_MODE_CLEANYOURTV ->
+                    "Post-install (c): Apply Official CleanYourTV Zero-Ad Minimalist Profile"
+                else ->
+                    "Post-install (c): Sync Rescue MyTV 3D Ultra Studio, sliding glass & wallpaper"
+            }
+        ),
         AllCleanStep(7, "Post-install (d): Verify core apps & Home key return")
     )
 
@@ -187,6 +211,11 @@ class CleanYourTvEngine(
         allowUninstallOnSignatureConflict: Boolean = false,
         forceBuiltInMyTvLauncher: Boolean = false,
         directMyTvLauncherOnly: Boolean = false,
+        installMode: LauncherInstallMode = when {
+            directMyTvLauncherOnly -> LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV
+            forceBuiltInMyTvLauncher -> LauncherInstallMode.INSTALL_MODE_COMBO
+            else -> LauncherInstallMode.INSTALL_MODE_CLEANYOURTV
+        },
         reconnectIfNeeded: suspend () -> Boolean,
         onStepsReplace: (List<AllCleanStep>) -> Unit,
         onStepUpdate: (stepIdx: Int, status: AllCleanStepStatus, detail: String, autoFixNote: String?) -> Unit,
@@ -206,14 +235,14 @@ class CleanYourTvEngine(
             "gathin23" to "cleanyourtv"
         }
         val ownerRepo = "$owner/$repo"
-        val pipelineLabel = when {
-            directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
-            forceBuiltInMyTvLauncher -> "$ownerRepo + MyTV Ultra 3D"
-            else -> ownerRepo
+        val pipelineLabel = when (installMode) {
+            LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV -> "Rescue MyTV 3D Ultra Studio"
+            LauncherInstallMode.INSTALL_MODE_COMBO -> "Combo: $ownerRepo + Rescue MyTV 3D Ultra"
+            LauncherInstallMode.INSTALL_MODE_CLEANYOURTV -> "Official CleanYourTV ($ownerRepo • Zero-Ad Minimalist)"
         }
         onRepoLabel(pipelineLabel, 0)
 
-        val steps = initialSteps(ownerRepo, directMyTvLauncherOnly, forceBuiltInMyTvLauncher).toMutableList()
+        val steps = initialSteps(ownerRepo, directMyTvLauncherOnly, forceBuiltInMyTvLauncher, installMode).toMutableList()
         onStepsReplace(steps.toList())
 
         fun markStep(idx: Int, status: AllCleanStepStatus, detail: String = "", autoFix: String? = null) {
@@ -391,10 +420,10 @@ class CleanYourTvEngine(
         }
         val acquiredApk = acquiredResult.getOrThrow()
         val activeLauncherPkg = acquiredApk.packageName
-        val resolvedSourceLabel = when {
-            directMyTvLauncherOnly -> "MyTV CleanOS Ultra 3D Home"
-            forceBuiltInMyTvLauncher -> "CleanYourTV + MyTV Ultra 3D Home"
-            else -> acquiredApk.sourceKind.label
+        val resolvedSourceLabel = when (installMode) {
+            LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV -> "Rescue MyTV 3D Ultra Studio Home"
+            LauncherInstallMode.INSTALL_MODE_COMBO -> "Combo: CleanYourTV Debloat + Rescue MyTV 3D Ultra"
+            LauncherInstallMode.INSTALL_MODE_CLEANYOURTV -> "Official CleanYourTV (Zero-Ad Minimalist)"
         }
         onLauncherResolved(activeLauncherPkg, resolvedSourceLabel)
 
@@ -414,12 +443,10 @@ class CleanYourTvEngine(
                 AllCleanStepStatus.DONE
             },
             "$resolvedSourceLabel: $activeLauncherPkg" + if (removedPhoneApks > 0) " • Cleaned $removedPhoneApks phone APK" else "",
-            when {
-                directMyTvLauncherOnly -> "Direct Default Home: MyTV CleanOS Ultra 3D"
-                forceBuiltInMyTvLauncher -> "Dual Install: CleanYourTV rules + MyTV CleanOS Ultra 3D Home"
-                skippedPhoneRepo -> "Repo APK is a phone app (HOME=false); switched to Built-In Glass TV Home"
-                acquiredApk.sourceKind == LauncherApkSourceKind.BUILTIN_TV_LAUNCHER -> "Repo is source-only; using Built-In Glass TV Home"
-                else -> null
+            when (installMode) {
+                LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV -> "Direct Default Home: Rescue MyTV 3D Ultra Studio"
+                LauncherInstallMode.INSTALL_MODE_COMBO -> "Combo Install: CleanYourTV debloat + Rescue MyTV 3D Ultra Studio"
+                LauncherInstallMode.INSTALL_MODE_CLEANYOURTV -> "Official CleanYourTV Zero-Ad Minimalist Profile + Safe Debloat"
             }
         )
 
@@ -432,13 +459,23 @@ class CleanYourTvEngine(
         pushTvProgressOverlay("Installing clean launcher on TV...", 28, restorePointReady = true)
         markStep(2, AllCleanStepStatus.RUNNING, "Pushing to ${GitHubLauncherInstaller.REMOTE_TEMP_LAUNCHER_APK}...")
 
-        val cleanHomeLookId = if (parsedRepo.preferAppleTvCleanHome) "glass_dynamic" else config.launcherLookId.ifBlank { "glass_dynamic" }
+        // Apply the distinct preset for the chosen installMode BEFORE pushing config to the TV
+        val ultraProfileForMode = when (installMode) {
+            LauncherInstallMode.INSTALL_MODE_CLEANYOURTV ->
+                CleanOsUltraStore.applyCleanYourTvMinimalPreset(context)
+            LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV, LauncherInstallMode.INSTALL_MODE_COMBO ->
+                CleanOsUltraStore.applyRescueMyTv3dUltraPreset(context)
+        }
+        val cleanHomeLookId = when (installMode) {
+            LauncherInstallMode.INSTALL_MODE_CLEANYOURTV -> "frosted_glass"
+            else -> if (parsedRepo.preferAppleTvCleanHome) "glass_dynamic" else config.launcherLookId.ifBlank { "glass_dynamic" }
+        }
         val cleanHomeLook = LauncherLookCatalog.byId(cleanHomeLookId)
         val repoHomeConfig = config.copy(
             launcherLookId = cleanHomeLook.id,
             tvLauncherStyle = cleanHomeLook.fallbackStyle,
             wallpaperId = cleanHomeLook.wallpaperId,
-            dynamicAppGlowEnabled = true,
+            dynamicAppGlowEnabled = installMode != LauncherInstallMode.INSTALL_MODE_CLEANYOURTV,
             dockCount = 4,
             showClockOnTv = true,
             showRamOnTv = false,
@@ -665,15 +702,28 @@ class CleanYourTvEngine(
             } else {
                 repoHomeConfig
             }
-            // Push CleanOS Ultra 3D config JSON to TV for instant 3D & Liquid Sliding Glass sync
+            // Push distinct profile JSON (Official CleanYourTV Zero-Ad Minimalist vs Rescue MyTV 3D Ultra Studio) to TV
             runCatching {
-                val cleanOsJson = CleanOsUltraStore.toJson(CleanOsUltraStore.load(context)).toByteArray(Charsets.UTF_8)
+                val cleanOsJson = CleanOsUltraStore.toJson(ultraProfileForMode).toByteArray(Charsets.UTF_8)
                 adbClient.pushBytes(cleanOsJson, "${SafeDebloatEngine.TV_APP_FILES_DIR}/cleanos_ultra_3d.json")
                 adbClient.pushBytes(cleanOsJson, "${SafeDebloatEngine.TV_MYTV_DIR}/cleanos_ultra_3d.json")
-                onLog("CleanOS Ultra 3D Sync", "Pushed cleanos_ultra_3d.json (Liquid Sliding Glass + 3D Stage + 12 Themes) to TV", false, false, 0)
+                val modeDesc = if (installMode == LauncherInstallMode.INSTALL_MODE_CLEANYOURTV) {
+                    "Official CleanYourTV Zero-Ad Minimalist Profile (2D Clean OLED)"
+                } else {
+                    "Rescue MyTV 3D Ultra Studio Profile (Liquid Sliding Glass + 3D Stage)"
+                }
+                onLog("Launcher Profile Sync", "Pushed $modeDesc to TV", false, false, 0)
             }
             debloatEngine.syncConfigToTv(syncedCfg) { cmd, out, isErr -> onLog(cmd, out, isErr, false, if (isErr) 1 else 0) }
-            markStep(6, AllCleanStepStatus.DONE, "Synced CleanOS Ultra 3D + ${cleanHomeLook.name} & HD wallpaper")
+            markStep(
+                6,
+                AllCleanStepStatus.DONE,
+                if (installMode == LauncherInstallMode.INSTALL_MODE_CLEANYOURTV) {
+                    "Applied Official CleanYourTV Zero-Ad Minimalist Layout"
+                } else {
+                    "Synced Rescue MyTV 3D Ultra Studio + ${cleanHomeLook.name} & HD wallpaper"
+                }
+            )
         } else {
             markStep(6, AllCleanStepStatus.SKIPPED, "External launcher manages its own built-in theme")
             onLog("Post-Install Theme", "External launcher ($activeLauncherPkg) uses its own native theme.", false, false, 0)
@@ -766,12 +816,13 @@ class CleanYourTvEngine(
             launcherSourceLabel = resolvedSourceLabel,
             launcherActivated = true,
             coreAppsVerified = verifiedCoreLabels.isNotEmpty(),
-            summary = if (directMyTvLauncherOnly) {
-                "Installed MyTV CleanOS Ultra 3D as default TV Home • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
-            } else if (forceBuiltInMyTvLauncher) {
-                "Installed CleanYourTV + MyTV CleanOS Ultra 3D Home • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
-            } else {
-                "Installed & verified $activeLauncherPkg • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+            summary = when (installMode) {
+                LauncherInstallMode.INSTALL_MODE_RESCUE_MYTV ->
+                    "Installed Rescue MyTV 3D Ultra Studio as default TV Home • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+                LauncherInstallMode.INSTALL_MODE_COMBO ->
+                    "Installed Combo (CleanYourTV Debloat + Rescue MyTV 3D Ultra Home) • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
+                LauncherInstallMode.INSTALL_MODE_CLEANYOURTV ->
+                    "Installed Official CleanYourTV (Zero-Ad Minimalist Style) • $disabledCount bloat off • RAM ${beforeRamMb}MB → ${afterRamMb}MB"
             }
         )
     }

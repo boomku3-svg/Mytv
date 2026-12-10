@@ -1,0 +1,134 @@
+================================================================================
+RESCUE MYTV — FULL REBRAND, BUG FIXES, D-PAD NAVIGATION & CLEAN-TV UPGRADE SPEC
+================================================================================
+
+0. APP REBRANDING: RENAME APP TO "Rescue MyTV"
+--------------------------------------------------------------------------------
+- Update app display name everywhere to: `Rescue MyTV`
+  * `AndroidManifest.xml` (`android:label="Rescue MyTV"`) & `strings.xml` (`app_name = Rescue MyTV`).
+  * TV Launcher header/about title, Phone Controller Dashboard header, Terms &
+    Conditions modal title, ADB/AI connection banners, and notification titles.
+  * Keep the TV Home screen bottom edge clean (no persistent status bar, no
+    `3D UI ON` badge, no floating `Update` popup).
+
+1. PROBLEM 1: NESTED SETTINGS D-PAD FOCUS FAILURE & "OK" REDIRECT BUG
+--------------------------------------------------------------------------------
+- Symptom & Root Cause:
+  * Main Settings list responds to D-pad, but entering any sub-screen
+    (`Settings -> Sound`, `Settings -> Personalize`, `Settings -> 3D UI`,
+    `Settings -> Network & Internet`, etc.) breaks D-pad navigation so the user
+    has to use a mouse.
+  * Pressing `OK` (`DPAD_CENTER` / `Enter`) inside sub-screens or tabs either
+    fails to toggle/change the setting or accidentally triggers a parent/background
+    focus target and kicks the user back to the Home screen.
+  * Cause: Focus is not programmatically transferred (`FocusRequester.requestFocus()`)
+    to the first item when a sub-screen mounts, background Home tiles remain
+    focusable behind the drawer (`focusGroup` / `focusProperties` not trapped),
+    and child toggles/steppers rely on touch-only `clickable` instead of TV
+    focus-aware `selectable`/`toggleable` + `onPreviewKeyEvent`.
+- Fix:
+  * **Focus Trap Inside Settings Drawer:** Disable focus on the underlying TV
+    Home grid whenever the Settings or Wi-Fi drawer is open (`focusProperties { canFocus = false }`
+    on background layer) so pressing `OK` or `DPAD_LEFT` NEVER jumps back to the
+    Home screen.
+  * **Auto-Focus First Item on Sub-Screen Entry:** Every sub-page (`Sound`,
+    `Personalize`, `3D UI`, `Picture`, `Apps`, `Network & Internet`, `More settings`)
+    and every tab switch must call `firstItemFocusRequester.requestFocus()` inside
+    `LaunchedEffect(currentSubScreen, selectedTab)` so the D-pad cursor lands
+    immediately on the first control without needing a mouse.
+  * **Consume `OK` (`DPAD_CENTER`) Locally on Controls:**
+    - Every toggle row, radio/theme option, and stepper (`-` / `+`) must intercept
+      `Key.DirectionCenter` / `Key.Enter` on `KeyEventType.KeyUp`, toggle/apply
+      the value immediately, keep focus locked on that exact row, and return `true`
+      (consumed) so the event never bubbles up to close the drawer.
+    - Stepper sliders (`3D Depth`, `Glass Opacity`, `Animation Speed`, `Volume`,
+      etc.) must respond to `DPAD_LEFT` (decrease) and `DPAD_RIGHT` (increase)
+      when focused.
+  * **Hardware Back Key (`Key.Back` / `Key.Escape`):** Pressing Back inside a
+    sub-screen (`Sound` or `3D UI`) returns cleanly to the main `Settings` list
+    and restores focus to the category row you came from; pressing Back on the
+    main `Settings` list closes the drawer to Home.
+
+2. AI UPGRADE: FULL WIFI & TV DEVICE CONTROL + FIXED 5-MODEL FALLBACK
+--------------------------------------------------------------------------------
+- **Strict 5-Model Fallback Chain (Do Not Change Model List):**
+  Configure `AiTvAutoPilot` to use ONLY these 5 models in exact order:
+  1. `"gemini-3.1-flash-lite"`
+  2. `"gemini-3.5-flash-lite"`
+  3. `"gemini-2.5-flash"`
+  4. `"gemini-2.0-flash"`
+  5. `"gemini-flash-latest"`
+  * On `404` / `NOT_FOUND` / model-unavailable, automatically switch to the next
+    model in this exact list and remember the working model.
+- **Full AI Control Over Wi-Fi, Connections & TV Optimization:**
+  Upgrade the AI Assistant ("Rescue AI") with structured tool/action execution
+  over ADB / Wireless Debugging / Shizuku / Local TV APIs so when the user asks
+  in plain language, AI can execute real actions directly:
+  * **Wi-Fi & Network Control:**
+    - Scan available Wi-Fi networks, connect/disconnect Wi-Fi, toggle Wi-Fi ON/OFF.
+    - Check current SSID, IP address, signal strength (`dBm`), link speed, and
+      run live ping/speed diagnostics.
+    - Toggle Private DNS / Ad-Block DNS (e.g., `dns.adguard.com`) and reset
+      network stack if Wi-Fi drops.
+  * **ADB & Device Connection Control:**
+    - Auto-pair & connect Wireless ADB (`adb pair` / `adb connect`), detect TV
+      on local subnet, reconnect dropped sessions, and auto-fix ADB/PM errors in
+      plain English.
+  * **Smart TV Cleanup & Launcher Control (Inspired by Reference Videos):**
+    - Disable/freeze pre-installed TV bloatware & ad services safely via ADB
+      (`pm disable-user --user 0 <package>`) without bricking system apps, with
+      one-tap **Restore / Undo** support.
+    - Clear app caches, kill background RAM hogs, toggle `0.5x` / `0x` system
+      animation scales (`window_animation_scale`, `transition_animation_scale`,
+      `animator_duration_scale`), and set the chosen Home Launcher as default.
+
+3. PROBLEM 2: SEPARATE THE 3 LAUNCHER INSTALL MODES + CLEAN-TV FEATURES
+--------------------------------------------------------------------------------
+- Symptom & Root Cause:
+  * Clicking **MyTV Launcher**, **CleanYourTV Launcher**, or **Combo** currently
+    installs the exact same built-in APK/launcher every time.
+- Fix — Make All 3 Options Distinct & Functional:
+  1. **Option 1: `Install CleanYourTV (Official Ad-Free Style)`**
+     - Pulls/builds from the official repository (`https://github.com/Gathin23/cleanyourtv.git`)
+       or applies the authentic **CleanYourTV** experience shown in your
+       reference videos (`GuCcvLNa-6s`, `fK-AUABKAWY`, `YOKd1-nbgLk`,
+       `mdMfkor-mvA`, `cC6b1eKZjuk`):
+       * **Zero-Ad Minimalist TV Home:** Clean time/date greeting, top quick-pills
+         (`Inputs`, `Wi-Fi`, `Settings`), large focus-highlighted app cards,
+         and clean slide-out right Settings panel — no clutter, no ads, no
+         heavy 3D overlays.
+       * **One-Tap Phone-to-TV Debloat & Ad Removal:** Removes/disables stock
+         launcher ad banners, bloatware packages, and background trackers via
+         Wireless ADB right from the phone app, with full **Undo / Re-enable**
+         safety list.
+  2. **Option 2: `Install Rescue MyTV Launcher (3D Ultra Studio)`**
+     - Installs & activates the full custom **Rescue MyTV** launcher with 3D
+       glass focus lens, 29 themes (including Pure OLED Black), custom widgets,
+       and full D-pad controlled 3D/Motion studio.
+  3. **Option 3: `Install Combo (CleanYourTV Debloat + Rescue MyTV Launcher)`**
+     - Step 1: Runs the full **CleanYourTV** debloat, ad-blocker DNS, animation
+       speed-up, and RAM optimization pipeline on the TV.
+     - Step 2: Installs **Rescue MyTV Launcher**, sets it as the default Android
+       TV `HOME` activity (`cmd package set-home-activity`), and disables the
+       stock ad-heavy launcher so pressing the remote `Home` button always opens
+       the clean launcher immediately.
+  * **Verify Installed Target:** Each button must pass its own distinct mode flag
+    (`INSTALL_MODE_CLEANYOURTV`, `INSTALL_MODE_RESCUE_MYTV`, `INSTALL_MODE_COMBO`),
+    download/package its distinct launcher variant/config, and display clear
+    step-by-step progress + plain-English AI Auto-Fix if any step fails.
+
+4. VERIFICATION CHECKLIST
+--------------------------------------------------------------------------------
+1. App name shows **Rescue MyTV** across phone app, TV launcher, and dialogs.
+2. Open `Settings -> Sound` and `Settings -> Personalize -> 3D UI`:
+   - D-pad Up/Down/Left/Right works immediately with zero mouse needed.
+   - Pressing `OK` toggles settings cleanly and NEVER kicks back to Home.
+   - Pressing `Back` returns to the previous Settings menu cleanly.
+3. Ask Rescue AI to check Wi-Fi, toggle DNS ad-block, scan bloatware, or switch
+   Wi-Fi:
+   - Uses ONLY `"gemini-3.1-flash-lite"`, `"gemini-3.5-flash-lite"`,
+     `"gemini-2.5-flash"`, `"gemini-2.0-flash"`, `"gemini-flash-latest"` in order.
+4. Test all 3 install buttons (`CleanYourTV`, `Rescue MyTV Launcher`, `Combo`):
+   - Each installs its own distinct setup, debloats ads/bloatware safely (with
+     Undo support), and sets the default TV Home launcher cleanly.
+================================================================================

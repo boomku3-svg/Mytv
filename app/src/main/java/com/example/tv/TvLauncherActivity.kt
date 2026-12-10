@@ -101,6 +101,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -722,7 +723,10 @@ private fun TvLauncherRoot(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .offset(x = shiftX.dp, y = shiftY.dp),
+                .offset(x = shiftX.dp, y = shiftY.dp)
+                .focusProperties {
+                    canFocus = !showSettingsDrawer && !showInputsDialog && !showAmbientScreensaver
+                },
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(
@@ -1615,7 +1619,12 @@ private fun TvLauncherRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.65f))
-                    .clickable { showInputsDialog = false }
+                    .focusProperties { canFocus = false }
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showInputsDialog = false }
+                    )
             )
         }
         TvAnchoredInputsDropdown(

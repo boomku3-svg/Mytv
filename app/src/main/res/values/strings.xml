@@ -1,14 +1,14 @@
 <resources>
-    <string name="app_name">My TV</string>
-    <string name="tv_launcher_label">My TV Home</string>
-    <string name="accessibility_service_label">My TV Home Key Guard</string>
-    <string name="accessibility_service_description">Intercepts the physical remote Home button on TVs whose firmware blocks setting a custom default launcher, returning you cleanly to My TV Home.</string>
-    <string name="cd_app_logo">My TV application emblem</string>
+    <string name="app_name">Rescue MyTV</string>
+    <string name="tv_launcher_label">Rescue MyTV Home</string>
+    <string name="accessibility_service_label">Rescue MyTV Home Key Guard</string>
+    <string name="accessibility_service_description">Intercepts the physical remote Home button on TVs whose firmware blocks setting a custom default launcher, returning you cleanly to Rescue MyTV Home.</string>
+    <string name="cd_app_logo">Rescue MyTV application emblem</string>
     <string name="cd_back">Navigate back</string>
     <string name="cd_scan_tv">Scan Wi-Fi network for Android TVs</string>
     <string name="cd_theme_studio">Open custom color theme studio</string>
     <string name="cd_setup_guide">Open Android TV installation and connection guide</string>
-    <string name="cd_preview_launcher">Launch or preview My TV 60fps TV Home</string>
+    <string name="cd_preview_launcher">Launch or preview Rescue MyTV 60fps TV Home</string>
     <string name="cd_dpad_up">D-Pad Up</string>
     <string name="cd_dpad_down">D-Pad Down</string>
     <string name="cd_dpad_left">D-Pad Left</string>

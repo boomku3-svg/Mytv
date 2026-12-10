@@ -205,12 +205,12 @@ fun DashboardScreen(
                             }
                             Column {
                                 Text(
-                                    text = "CleanOS TV Ultra 3D & Official CleanYourTV Repo",
+                                    text = "Rescue MyTV 3D Ultra & Official CleanYourTV",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "https://github.com/Gathin23/cleanyourtv.git • AI Auto-Fix Engine Active",
+                                    text = "https://github.com/Gathin23/cleanyourtv.git • Rescue AI Auto-Fix Active",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -232,12 +232,12 @@ fun DashboardScreen(
                     }
 
                     Text(
-                        text = "Choose Official CleanYourTV GitHub (https://github.com/Gathin23/cleanyourtv.git), your built-in MyTV CleanOS Ultra 3D Home Launcher, or the combined CleanYourTV + MyTV Launcher setup with AI Auto-Fix self-healing.",
+                        text = "Choose Button 1 for Official CleanYourTV (Zero-Ad Minimalist UI + Safe Debloat), Button 2 for Rescue MyTV Launcher (3D Ultra Studio Only), or Button 3 for Combo (Full CleanYourTV Debloat + Rescue MyTV 3D Ultra Default Home).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Button 1: Official CleanYourTV GitHub (https://github.com/Gathin23/cleanyourtv.git)
+                    // Button 1: Install CleanYourTV (Official Ad-Free Style)
                     FilledTonalButton(
                         onClick = onStartAllClean,
                         modifier = Modifier
@@ -251,15 +251,15 @@ fun DashboardScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Official CleanYourTV GitHub (Gathin23/cleanyourtv.git)",
+                            text = "Install CleanYourTV (Official Ad-Free Style)",
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Button 2: MyTV Launcher (Direct Built-In Home Launcher)
-                    // Button 3: CleanYourTV + MyTV Launcher (Combo Optimizer + Home Launcher)
+                    // Button 2: Install Rescue MyTV Launcher (3D Ultra Studio)
+                    // Button 3: Install Combo (CleanYourTV Debloat + Rescue MyTV Launcher)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -273,7 +273,7 @@ fun DashboardScreen(
                             Icon(Icons.Filled.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "MyTV Launcher",
+                                text = "Rescue MyTV (3D Ultra)",
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -289,7 +289,7 @@ fun DashboardScreen(
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "CleanYourTV + MyTV Launcher",
+                                text = "Combo (CleanYourTV + Rescue MyTV)",
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -308,7 +308,7 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Preview CleanOS Ultra 3D Home", fontWeight = FontWeight.Bold)
+                            Text("Preview Rescue MyTV 3D Home", fontWeight = FontWeight.Bold)
                         }
                         TextButton(
                             onClick = onOpenThemeStudio,
@@ -657,9 +657,9 @@ fun DashboardScreen(
                         Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Auto-Pilot", tint = Color(0xFF06080F), modifier = Modifier.size(26.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("AI TV Auto-Pilot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text("Rescue AI TV & Wi-Fi Auto-Pilot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                         Text(
-                            "Tell AI: \"Install Aurora wallpaper on my TV\" or \"Clean ads & turn on AdGuard DNS\"",
+                            "5-Model Gemini Engine • Wi-Fi Control, ADB Auto-Heal, CleanYourTV Debloat & 3D Theme Studio",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

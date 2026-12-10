@@ -1,5 +1,5 @@
 {
-  "name": "My TV",
+  "name": "Rescue MyTV",
   "description": "Dual-mode Android TV Wi-Fi ADB controller, safe debloater, virtual remote, and 60fps minimalist TV launcher.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

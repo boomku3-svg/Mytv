@@ -97,7 +97,7 @@ class UpdateNotifier(
                 "Play Store App Updates",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts you when a new version of My TV is published on Google Play."
+                description = "Alerts you when a new version of Rescue MyTV is published on Google Play."
             }
             val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)
@@ -187,10 +187,10 @@ class UpdateNotifier(
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID_PLAY_UPDATES)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Update Available on Google Play (v$latestVersionName)")
-            .setContentText("Tap to update My TV on the Google Play Store.")
+            .setContentText("Tap to update Rescue MyTV on the Google Play Store.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "My TV v$latestVersionName is now live on Google Play: $releaseNotes\nTap to open Google Play and update."
+                    "Rescue MyTV v$latestVersionName is now live on Google Play: $releaseNotes\nTap to open Google Play and update."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
