@@ -127,7 +127,6 @@ fun DashboardScreen(
     onInstallMyTvLauncherDefault: () -> Unit = {},
     onInstallCleanYourTvPlusMyTv: () -> Unit = {},
     onLaunchTvPreview: () -> Unit,
-    onSwitchToDefaultStockHome: () -> Unit = {},
     onLaunchTvApp: (String) -> Unit,
     onRunMultiTvCheck: () -> Unit,
     onClearLogs: () -> Unit
@@ -206,12 +205,12 @@ fun DashboardScreen(
                             }
                             Column {
                                 Text(
-                                    text = "Rescue MyTV Home & CleanYourTV",
+                                    text = "Official CleanYourTV GitHub Installer",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "My TV v4.9.0 Rescue MyTV Home • Default Stock Home Safe",
+                                    text = "https://github.com/Gathin23/cleanyourtv.git",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -223,7 +222,7 @@ fun DashboardScreen(
                             border = BorderStroke(1.dp, extended.success.copy(alpha = 0.55f))
                         ) {
                             Text(
-                                text = "v4.9.0",
+                                text = "3 Modes",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = extended.success,
                                 fontWeight = FontWeight.ExtraBold,
@@ -233,26 +232,10 @@ fun DashboardScreen(
                     }
 
                     Text(
-                        text = "Your default/stock TV Home is NEVER permanently disabled or deleted. Use your original Rescue MyTV Home or switch back to Default Home anytime:",
+                        text = "Choose how you want to transform your TV — official ad-free CleanYourTV, Rescue MyTV 3D Ultra Studio, or Combo:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    OutlinedButton(
-                        onClick = onSwitchToDefaultStockHome,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_switch_default_stock_home_btn")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Switch Back to Default / Stock TV Home (Safe)",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
 
                     // Button 1: Install CleanYourTV (Official Ad-Free Style)
                     FilledTonalButton(

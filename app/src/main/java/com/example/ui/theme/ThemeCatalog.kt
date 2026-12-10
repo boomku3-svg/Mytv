@@ -19,8 +19,8 @@ data class CustomThemePreset(
 )
 
 /**
- * 55 handcrafted themes across 7 styles: Cartoon Pop, OLED Neon, Cinema Classics,
- * Nature & Sky, Retro Arcade, Pastel Candy, and Minimal Pro (including CleanOS Walnut 3D).
+ * 54 handcrafted themes across 7 styles: Cartoon Pop, OLED Neon, Cinema Classics,
+ * Nature & Sky, Retro Arcade, Pastel Candy, and Minimal Pro.
  */
 object ThemeCatalog {
 
@@ -36,9 +36,8 @@ object ThemeCatalog {
     )
 
     val ALL_THEMES: List<CustomThemePreset> = listOf(
-        // --- FLAGSHIP DEFAULTS ---
+        // --- FLAGSHIP DEFAULT ---
         CustomThemePreset("obsidian_gold", "Obsidian Gold", "Minimal Pro", Color(0xFFFFA726), Color(0xFFFFD54F), Color(0xFF10E89B), Color(0xFF080A0F), Color(0xFF131722), Color(0xFFFFFBF2), Color(0xFFFFFFFF)),
-        CustomThemePreset("cleanos_walnut_3d", "CleanOS Walnut 3D", "Cinema Classics", Color(0xFFE5B975), Color(0xFFFF8A50), Color(0xFFFFD699), Color(0xFF140D09), Color(0xFF241811), Color(0xFFFFF8F0), Color(0xFFFFFFFF)),
         // --- CARTOON POP (10) ---
         CustomThemePreset("cartoon_bubblegum", "Bubblegum Comic", "Cartoon Pop", Color(0xFFFF4DA6), Color(0xFF00E5FF), Color(0xFFFFD600), Color(0xFF160B24), Color(0xFF241438), Color(0xFFFFF0F7), Color(0xFFFFFFFF)),
         CustomThemePreset("cartoon_sunny", "Sunny Toon", "Cartoon Pop", Color(0xFFFFB703), Color(0xFFFF595E), Color(0xFF1982C4), Color(0xFF15120A), Color(0xFF231D11), Color(0xFFFFFBEB), Color(0xFFFFFFFF)),

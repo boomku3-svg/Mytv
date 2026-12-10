@@ -396,11 +396,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                 AiAssistantScreen(
                     uiState = uiState,
                     onNavigateBack = { navController.popBackStack() },
-                    onSendPrompt = viewModel::sendAiCommand,
-                    selectedAiModel = uiState.selectedAiModel,
-                    onSelectAiModel = viewModel::selectAiModel,
-                    onApproveGuardedAdbCommand = viewModel::approveGuardedAdbCommand,
-                    onUndoAdbCommand = viewModel::undoAdbCommand
+                    onSendPrompt = viewModel::sendAiCommand
                 )
             }
 
@@ -590,7 +586,6 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onInstallMyTvLauncherDefault = viewModel::installMyTvLauncherAsDefaultHome,
                                             onInstallCleanYourTvPlusMyTv = viewModel::installCleanYourTvPlusMyTvLauncher,
                                             onLaunchTvPreview = ::launchTvMode,
-                                            onSwitchToDefaultStockHome = viewModel::switchTvToDefaultStockHome,
                                             onLaunchTvApp = viewModel::launchTvApp,
                                             onRunMultiTvCheck = viewModel::runMultiTvStatusSweep,
                                             onClearLogs = viewModel::clearLogs
@@ -665,9 +660,6 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onPushLauncherToTv = viewModel::pushMyTvLauncherToTv,
                                             onSyncConfigNow = viewModel::syncThemeConfigNow,
                                             onPreviewTvLauncher = ::launchTvMode,
-                                            selectedAiWallpaperModel = uiState.selectedAiWallpaperModel,
-                                            onSelectAiWallpaperModel = viewModel::selectAiWallpaperModel,
-                                            onSwitchTvToDefaultStockHome = viewModel::switchTvToDefaultStockHome,
                                             onPullTwoWaySync = viewModel::pullTvHomeStateTwoWaySync,
                                             onSideloadApkFromUrl = viewModel::sideloadApkFromUrl,
                                             onSetBootAutoStartPkg = viewModel::setBootAutoStartApp
@@ -743,8 +735,7 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSendFloatingToast = viewModel::sendFloatingGlassToastToTv,
                                             onInspectHardwareAndWidevine = viewModel::inspectFullHardwareAndWidevine,
                                             onRefreshLogcatErrors = viewModel::refreshLiveLogcatErrors,
-                                            onRunPowerCommand = viewModel::runPowerMenuCommand,
-                                            onExecutePowerFeature = viewModel::executePowerFeature
+                                            onRunPowerCommand = viewModel::runPowerMenuCommand
                                         )
                                     }
                                     composable(ROUTE_SETUP_GUIDE) {}
