@@ -44,7 +44,9 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -193,10 +195,10 @@ fun ThemeAndLauncherScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (activeSection == 0) 92.dp else 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Mode Pill Switcher: 29 Launchers | Customize | 55 Themes & AI | FOSS & URL APK
+            // Top Mode Pill Switcher: 29 Launchers | Customize | 55 Themes & AI | Play Store TV Apps
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                    listOf("29 Launchers", "Customize", "55 Themes & AI", "FOSS & URL APK").forEachIndexed { idx, label ->
+                    listOf("29 Launchers", "Customize", "55 Themes & AI", "Play Store TV Apps").forEachIndexed { idx, label ->
                         FilterChip(
                             selected = activeSection == idx,
                             onClick = { activeSection = idx },
@@ -240,7 +242,7 @@ fun ThemeAndLauncherScreen(
 
             when (activeSection) {
                 0 -> {
-                    // GitHub Repo A-to-Z TV Installer (Default: https://github.com/Gathin23/cleanyourtv.git)
+                    // Built-In Rescue MyTV Home Studio Card (Play-Store-Compliant — Zero External APK Downloads)
                     item {
                         CartoonPopCard(borderColor = Color(0xFFE7C77E)) {
                             Row(
@@ -254,19 +256,19 @@ fun ThemeAndLauncherScreen(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        Icons.Filled.Code,
+                                        Icons.Filled.Tv,
                                         contentDescription = null,
                                         tint = Color(0xFFE7C77E),
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Column {
                                         Text(
-                                            text = "GitHub Launcher Inspector & TV Installer",
+                                            text = "Built-In Rescue MyTV Home Studio",
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = "Inspects Releases/Gradle/Manifest, pushes real APK over ADB, verifies foreground Home before touching stock launcher, then runs post-install tasks.",
+                                            text = "Uses the signed Rescue MyTV Home experience bundled inside this app — zero external APK downloads, reversible Home setup, and instant preview.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -274,219 +276,56 @@ fun ThemeAndLauncherScreen(
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = githubRepoInput,
-                                onValueChange = { githubRepoInput = it },
-                                label = { Text("GitHub Repository URL") },
-                                placeholder = { Text("https://github.com/gathin23/cleanyourtv") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("github_repo_url_input")
-                            )
-                            Spacer(Modifier.height(8.dp))
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color(0xFFE7C77E).copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.45f)),
-                                    modifier = Modifier
-                                        .clickable {
-                                            githubRepoInput = com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL
-                                            onSaveGitHubRepoUrl(githubRepoInput)
-                                        }
-                                        .testTag("github_repo_reset_default_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = Color(0xFFE7C77E), modifier = Modifier.size(13.dp))
-                                        Text(
-                                            text = "Default: gathin23/cleanyourtv",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFE7C77E),
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                listOf("Verify-Before-Disable", "Real Exit Codes", "150s Safe Undo").forEach { chip ->
+                                listOf("Bundled Signed Home", "Zero Remote APKs", "100% Reversible").forEach { chip ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        color = Color(0xFFE7C77E).copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.35f))
                                     ) {
                                         Text(
                                             text = chip,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = Color(0xFFE7C77E),
+                                            fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
-
-                            // Row of Inspect Repo + Pick Local Launcher APK
+                            Spacer(Modifier.height(12.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 OutlinedButton(
-                                    onClick = {
-                                        val url = githubRepoInput.trim().ifBlank { com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
-                                        githubRepoInput = url
-                                        onSaveGitHubRepoUrl(url)
-                                        onInspectGitHubRepo(url)
-                                    },
-                                    enabled = !uiState.isInspectingRepo && !uiState.allCleanState.isRunning,
-                                    modifier = Modifier.weight(1f).testTag("github_repo_inspect_button")
+                                    onClick = onPreviewTvLauncher,
+                                    modifier = Modifier.weight(1f).testTag("preview_builtin_home_btn")
                                 ) {
-                                    if (uiState.isInspectingRepo) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Inspecting...")
-                                    } else {
-                                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text("Inspect Repo")
-                                    }
+                                    Text("Preview Home")
                                 }
-                                OutlinedButton(
-                                    onClick = { localApkPicker.launch(arrayOf("application/vnd.android.package-archive", "*/*")) },
+                                Button(
+                                    onClick = { onRunGitHubRepo("bundled://rescue-mytv-home") },
                                     enabled = !uiState.allCleanState.isRunning,
-                                    modifier = Modifier.weight(1f).testTag("github_pick_local_apk_button")
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFE7C77E),
+                                        contentColor = Color(0xFF07080B)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .testTag("github_repo_run_button")
                                 ) {
-                                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(if (uiState.selectedLocalLauncherApkName != null) "Change APK" else "Local .apk")
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (uiState.allCleanState.isRunning) "Setting Up (${uiState.allCleanState.progressPercent}%)..." else "Set Up on TV",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                 }
-                            }
-
-                            // Selected Local APK pill
-                            uiState.selectedLocalLauncherApkName?.let { localName ->
-                                Spacer(Modifier.height(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = extended.success.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, extended.success.copy(alpha = 0.55f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Local APK Ready: $localName",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = extended.success,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(onClick = { onSelectLocalLauncherApk(null) }) {
-                                            Text("Clear", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Live Repo Inspection Summary + Gradle Build Command (if source-only)
-                            uiState.repoInspection?.let { info ->
-                                Spacer(Modifier.height(8.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, Color(0xFFE7C77E).copy(alpha = 0.35f)),
-                                    modifier = Modifier.fillMaxWidth().testTag("github_repo_inspection_card")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Repo: ${info.ownerRepo}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFFE7C77E)
-                                        )
-                                        Text(
-                                            text = info.summary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (!info.detectedApplicationId.isNullOrBlank()) {
-                                            Text(
-                                                text = "applicationId: ${info.detectedApplicationId} • HOME=${info.hasHomeIntent} • LEANBACK=${info.hasLeanbackLauncherIntent}",
-                                                fontFamily = JetBrainsMonoFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (info.releaseApk == null && info.buildCommandHint.isNotBlank()) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color(0xFF0A0D14))
-                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                Text(
-                                                    text = info.buildCommandHint,
-                                                    fontFamily = JetBrainsMonoFamily,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF93C5FD),
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                TextButton(
-                                                    onClick = {
-                                                        clipboard.setText(AnnotatedString(info.buildCommandHint))
-                                                        copiedGradleHint = true
-                                                    }
-                                                ) {
-                                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy build command", modifier = Modifier.size(13.dp))
-                                                    Spacer(Modifier.width(3.dp))
-                                                    Text(if (copiedGradleHint) "Copied" else "Copy", style = MaterialTheme.typography.labelSmall)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-                            Button(
-                                onClick = {
-                                    val url = githubRepoInput.trim().ifBlank { com.example.adb.CleanYourTvEngine.DEFAULT_GITHUB_REPO_URL }
-                                    githubRepoInput = url
-                                    onSaveGitHubRepoUrl(url)
-                                    onRunGitHubRepo(url)
-                                },
-                                enabled = !uiState.allCleanState.isRunning,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFE7C77E),
-                                    contentColor = Color(0xFF07080B)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("github_repo_run_button")
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = if (uiState.allCleanState.isRunning) "Running on TV (${uiState.allCleanState.progressPercent}%)..." else "Install & Activate Launcher on TV",
-                                    fontWeight = FontWeight.ExtraBold
-                                )
                             }
                         }
                     }
@@ -923,19 +762,19 @@ fun ThemeAndLauncherScreen(
                 }
 
                 else -> {
-                    // Direct URL APK Sideloader
+                    // Official Google Play Store TV App Opener
                     item {
                         CartoonPopCard(borderColor = extended.glowStart) {
-                            Text("Direct URL APK Sideloader", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                            Text("Paste any direct .apk download URL to download & install straight onto your TV over ADB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Open App on Google Play Store", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text("Enter any Google Play Store URL or Android package ID to open its official Store listing on your TV (or phone).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = directApkUrlInput,
                                 onValueChange = { directApkUrlInput = it },
-                                label = { Text("Direct .apk HTTP/HTTPS URL") },
-                                placeholder = { Text("https://example.com/tv-app.apk") },
+                                label = { Text("Google Play URL or Package ID") },
+                                placeholder = { Text("org.videolan.vlc") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().testTag("play_store_package_input")
                             )
                             Spacer(Modifier.height(8.dp))
                             Button(
@@ -945,23 +784,23 @@ fun ThemeAndLauncherScreen(
                                     }
                                 },
                                 enabled = directApkUrlInput.isNotBlank() && !uiState.isBusy,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().testTag("open_play_store_listing_btn")
                             ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Download & Install on TV")
+                                Text("Open Official Play Store Page")
                             }
                         }
                     }
 
-                    // Curated Safe FOSS TV App Hub
+                    // Recommended Google Play TV Utilities
                     item {
                         CartoonPopCard {
-                            Text("Curated FOSS TV App Hub (Open-Source)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                            Text("Verified open-source Android TV utilities with 1-tap direct install over ADB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Recommended TV Utilities on Google Play", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                            Text("Opens official Google Play Store listings directly on your TV — zero external APK downloads.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(10.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                com.example.adb.TvProStudioEngine.CURATED_FOSS_TV_APPS.forEach { foss ->
+                                com.example.adb.TvProStudioEngine.CURATED_FOSS_TV_APPS.forEach { appEntry ->
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -974,16 +813,17 @@ fun ThemeAndLauncherScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(foss.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold)
-                                                Text("${foss.category} • ${foss.packageName}", style = MaterialTheme.typography.labelSmall, color = extended.glowStart)
-                                                Text(foss.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(appEntry.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.ExtraBold)
+                                                Text("${appEntry.category} • ${appEntry.packageName}", style = MaterialTheme.typography.labelSmall, color = extended.glowStart)
+                                                Text(appEntry.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
                                             Spacer(Modifier.width(8.dp))
                                             Button(
-                                                onClick = { onSideloadApkFromUrl(foss.directApkUrl) },
-                                                enabled = !uiState.isBusy
+                                                onClick = { onSideloadApkFromUrl(appEntry.directApkUrl) },
+                                                enabled = !uiState.isBusy,
+                                                modifier = Modifier.testTag("play_app_${appEntry.id}")
                                             ) {
-                                                Text("Install")
+                                                Text("Play Store")
                                             }
                                         }
                                     }

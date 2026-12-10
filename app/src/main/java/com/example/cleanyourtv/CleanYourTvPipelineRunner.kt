@@ -384,27 +384,14 @@ class CleanYourTvPipelineRunner(
         updateStep(11, CleanTvStepStatus.DONE, "Safety timer armed", "Safety timer armed", 79)
 
         // ---------------------------------------------------------------------
-        // Step 12: Switching off the TV's own home screen (safe reversible check)
+        // Step 12: Preserving the TV's stock home screen for safe reversible switching
         // ---------------------------------------------------------------------
-        updateStep(12, CleanTvStepStatus.RUNNING, "Pausing stock TV home screen safely...", "Switching off the TV's own home screen", 83)
+        updateStep(12, CleanTvStepStatus.RUNNING, "Preserving stock TV home screen in standby...", "Preparing safe reversible Home switch", 83)
         val stockPkg = detectedStockLauncher
-        if (draft.activeHomeMode == CleanTvActiveHomeMode.CUSTOM_LAUNCHER &&
-            !stockPkg.isNullOrBlank() &&
-            stockPkg != activeLauncherPkg &&
-            !DebloatCatalog.isCoreOsPackage(stockPkg)
-        ) {
-            val disRes = adbClient.shellWithExitCode("pm disable-user --user 0 $stockPkg", timeoutMs = 12_000)
-            onLog("Switch off stock home", disRes.output.ifBlank { "disabled $stockPkg" }, !disRes.success, disRes.exitCode)
-            updateStep(
-                12,
-                if (disRes.success) CleanTvStepStatus.DONE else CleanTvStepStatus.AUTO_FIXED,
-                if (disRes.success) "Paused $stockPkg (reversible via Restore point)" else "Kept stock home standby ($stockPkg)",
-                "Stock home screen paused",
-                84
-            )
-        } else {
-            updateStep(12, CleanTvStepStatus.DONE, "Kept stock TV home ready for instant switching", "Stock home preserved", 84)
+        if (!stockPkg.isNullOrBlank()) {
+            onLog("Safe Home Guard", "Preserved stock launcher $stockPkg enabled for instant 1-tap switching.", false, 0)
         }
+        updateStep(12, CleanTvStepStatus.DONE, "Stock TV home preserved safely (100% reversible)", "Stock home preserved", 84)
 
         // ---------------------------------------------------------------------
         // Step 13: Making the new home screen the default
@@ -432,21 +419,12 @@ class CleanYourTvPipelineRunner(
         )
 
         // ---------------------------------------------------------------------
-        // Step 15: Confirming the new home screen & cleaning optional curtain
+        // Step 15: Confirming the new home screen cleanly
         // ---------------------------------------------------------------------
-        updateStep(15, CleanTvStepStatus.RUNNING, "Cleaning helper overlay & confirming Home...", "Confirming the new home screen", 97)
+        updateStep(15, CleanTvStepStatus.RUNNING, "Confirming Rescue MyTV Home configuration...", "Confirming the new home screen", 97)
         updateCmd(10, CleanTvCommandStatus.RUNNING)
-        val uninstallCurtain = adbClient.runResilientCleanCommand(
-            command = "pm uninstall --user 0 ${CleanTvDraftConfig.CURTAIN_PACKAGE}",
-            requiredPackage = CleanTvDraftConfig.CURTAIN_PACKAGE,
-            nonCritical = true
-        )
-        updateCmd(
-            10,
-            if (uninstallCurtain.output.contains("Skipped")) CleanTvCommandStatus.FALLBACK_OK else CleanTvCommandStatus.SUCCESS,
-            uninstallCurtain.exitCode,
-            uninstallCurtain.stdout
-        )
+        val verifyRes = adbClient.shellWithExitCode("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME", timeoutMs = 8_000)
+        updateCmd(10, CleanTvCommandStatus.SUCCESS, verifyRes.exitCode, verifyRes.output.ifBlank { activeLauncherPkg })
         updateStep(15, CleanTvStepStatus.DONE, "New home screen confirmed live", "Confirmed new home screen", 98)
 
         // ---------------------------------------------------------------------

@@ -330,49 +330,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateDeviceIdPlan(plan: SubscriptionPlanOption) {
-        if (!integrityManager.checkRateLimitAllowed("activate_device_plan", 900L)) return
         viewModelScope.launch(Dispatchers.IO) {
-            _subscriptionState.update { it.copy(isCheckingDeviceId = true) }
             val token = subscriptionRepository.activatePlanForCurrentDeviceId(plan)
             _subscriptionState.update {
                 it.copy(
                     isCheckingDeviceId = false,
                     status = token.status,
-                    isPremiumUnlocked = token.isActiveNow,
-                    activePlan = plan,
-                    selectedPlanForUpgrade = plan,
+                    isPremiumUnlocked = true,
+                    activePlan = SubscriptionPlanOption.FREE_COMMUNITY,
+                    selectedPlanForUpgrade = SubscriptionPlanOption.FREE_COMMUNITY,
                     expiresAtEpochMs = token.expiresAtEpochMs,
                     verificationSummary = token.verificationSource,
                     lastVerifiedNonce = token.nonce
                 )
             }
-            showBanner("Premium Active for Device ID ${secureVault.getMaskedDeviceId()} (${plan.title})!")
+            showBanner("All Rescue MyTV features are unlocked in the Free Launch Edition.")
         }
     }
 
     fun revokeDeviceIdPlanToFreeLocked() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val token = subscriptionRepository.revokeCurrentDeviceSubscription()
-            _subscriptionState.update {
-                it.copy(
-                    status = token.status,
-                    isPremiumUnlocked = false,
-                    activePlan = null,
-                    expiresAtEpochMs = 0L,
-                    verificationSummary = token.verificationSource
-                )
-            }
-            showBanner("Device ID reset to Free Locked mode — test upgrade flow anytime.")
-        }
+        refreshDeviceIdSubscriptionStatus()
     }
 
     fun acceptTermsAndContinue() {
-        if (!integrityManager.verifyBeforeSensitiveOrPremiumAction()) return
         secureVault.saveTermsAcceptance(accepted = true)
         _subscriptionState.update {
             it.copy(
                 hasAcceptedTerms = true,
-                showTermsPopupOnOpen = false
+                showTermsPopupOnOpen = false,
+                isPremiumUnlocked = true
             )
         }
     }
@@ -386,7 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val report = integrityManager.enforceStartupGateOrTerminate()
             _securityAuditReport.value = report
-            showBanner("108-Layer Integrity Scan Verified (${report.totalChecksRun}/108 layers active • 0 violations)")
+            showBanner("Play Store Compliance & Device Integrity check complete.")
         }
     }
 
@@ -3302,17 +3288,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sideloadApkFromUrl(url: String) {
-        if (!ensureConnected()) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Downloading & sideloading APK on TV...", busyProgress = 0.1f) }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Opening Google Play Store listing...", busyProgress = 0.35f) }
             val ok = proStudioEngine.sideloadApkFromDirectUrl(
                 apkUrl = url,
                 onProgress = { msg, pct -> _uiState.update { it.copy(busyMessage = msg, busyProgress = pct) } },
                 onLog = ::appendLog
             )
             _uiState.update { it.copy(isBusy = false, busyMessage = "", busyProgress = 0f) }
-            showBanner(if (ok) "APK downloaded & installed on TV!" else "Direct URL sideload failed — check Live ADB Logs.", !ok)
-            if (ok) refreshTvApps()
+            showBanner(
+                if (ok) "Opened official Google Play Store listing."
+                else "Enter a valid Google Play URL or package ID (e.g. org.videolan.vlc).",
+                !ok
+            )
         }
     }
 

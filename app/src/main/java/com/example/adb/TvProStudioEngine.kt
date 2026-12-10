@@ -76,44 +76,44 @@ class TvProStudioEngine(
     companion object {
         val CURATED_FOSS_TV_APPS = listOf(
             FossTvAppEntry(
-                id = "smarttube_foss",
-                name = "SmartTube Next (Ad-Free TV Video)",
-                packageName = "com.teamsmart.videomanager.tv",
-                category = "Video & Streaming",
-                description = "Open-source 4K HDR YouTube client built specifically for Android TV D-pad remotes with SponsorBlock.",
-                directApkUrl = "https://github.com/yuliskov/SmartTube/releases/latest/download/smarttube_stable.apk"
-            ),
-            FossTvAppEntry(
                 id = "vlc_tv",
-                name = "VLC for Android TV",
+                name = "VLC for Android",
                 packageName = "org.videolan.vlc",
                 category = "Media Player",
-                description = "Plays 4K MKV, HEVC, Dolby audio, SMB/NAS shares, and USB drives with subtitle download.",
-                directApkUrl = "https://f-droid.org/repo/org.videolan.vlc_13050708.apk"
-            ),
-            FossTvAppEntry(
-                id = "localsend_tv",
-                name = "LocalSend (Cross-Platform File Share)",
-                packageName = "org.localsend.localsend_app",
-                category = "File Transfer",
-                description = "Open-source local Wi-Fi file and APK sharing between Android, iOS, Windows, macOS, and Android TV.",
-                directApkUrl = "https://github.com/localsend/localsend/releases/latest/download/LocalSend-1.15.4-android-arm64v8a.apk"
-            ),
-            FossTvAppEntry(
-                id = "aerial_views",
-                name = "Aerial Views (4K Apple TV Screensaver)",
-                packageName = "com.neilturner.aerialviews",
-                category = "Screensaver",
-                description = "4K Dolby Vision & HDR10 Apple TV aerial video screensaver for Android TV and Google TV.",
-                directApkUrl = "https://github.com/theothernt/AerialViews/releases/latest/download/AerialViews.apk"
+                description = "Plays local videos, MKV, HEVC, SMB/NAS network shares, and USB drives with subtitle support.",
+                directApkUrl = "https://play.google.com/store/apps/details?id=org.videolan.vlc"
             ),
             FossTvAppEntry(
                 id = "kodi_tv",
-                name = "Kodi Home Theater",
+                name = "Kodi",
                 packageName = "org.xbmc.kodi",
                 category = "Home Theater",
-                description = "Open-source home cinema hub for local movies, NAS libraries, PVR Live TV, and add-ons.",
-                directApkUrl = "https://mirrors.kodi.tv/releases/android/arm64-v8a/kodi-21.1-Omega-arm64-v8a.apk"
+                description = "Open-source home media hub for local libraries, personal NAS collections, and music playback.",
+                directApkUrl = "https://play.google.com/store/apps/details?id=org.xbmc.kodi"
+            ),
+            FossTvAppEntry(
+                id = "localsend_tv",
+                name = "LocalSend",
+                packageName = "org.localsend.localsend_app",
+                category = "File Transfer",
+                description = "Local Wi-Fi photo, video, and document transfer between phones, laptops, and Android TV.",
+                directApkUrl = "https://play.google.com/store/apps/details?id=org.localsend.localsend_app"
+            ),
+            FossTvAppEntry(
+                id = "send_files_tv",
+                name = "Send Files to TV",
+                packageName = "com.yablio.sendfilestotv",
+                category = "File Utility",
+                description = "Fast local-network transfer utility for sending photos and documents directly to your TV.",
+                directApkUrl = "https://play.google.com/store/apps/details?id=com.yablio.sendfilestotv"
+            ),
+            FossTvAppEntry(
+                id = "aerial_views",
+                name = "Aerial Views Screensaver",
+                packageName = "com.neilturner.aerialviews",
+                category = "Screensaver",
+                description = "4K HDR ambient aerial video screensaver built for Android TV and Google TV.",
+                directApkUrl = "https://play.google.com/store/apps/details?id=com.neilturner.aerialviews"
             )
         )
     }
@@ -579,42 +579,50 @@ class TvProStudioEngine(
     }
 
     // =========================================================================
-    // 7. DIRECT URL SIDELOADER, SCREEN RECORDER & PRO APP OPS
+    // 7. OFFICIAL GOOGLE PLAY STORE TV OPENER, SCREEN RECORDER & PRO APP OPS
     // =========================================================================
 
+    /**
+     * Play-Store-compliant replacement for direct APK downloading:
+     * Never downloads or sideloads external APK binaries. Instead, resolves a valid
+     * package ID (from a Play Store URL or package name) and opens its official
+     * Google Play Store listing on the connected TV (or phone Play Store fallback).
+     */
     suspend fun sideloadApkFromDirectUrl(
         apkUrl: String,
         onProgress: (String, Float) -> Unit,
         onLog: (String, String, Boolean) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanUrl = apkUrl.trim()
-            require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-                "Enter a valid http:// or https:// APK link"
+            val raw = apkUrl.trim()
+            val pkgId = when {
+                raw.contains("id=") -> Uri.parse(raw).getQueryParameter("id").orEmpty().trim()
+                raw.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$")) -> raw
+                else -> ""
             }
-            onProgress("Downloading APK from URL...", 0.15f)
-            val conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MyTV-Pro-Sideloader/2.0")
+            require(pkgId.matches(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+$"))) {
+                "Enter a valid Google Play Store URL or Android package ID (e.g. org.videolan.vlc)"
             }
-            val bytes = conn.inputStream.use { it.readBytes() }
-            require(bytes.size > 10_000) { "Downloaded file is too small (${bytes.size} bytes) to be a valid APK" }
-
-            val remoteTemp = "/data/local/tmp/mytv_url_sideload.apk"
-            onProgress("Pushing ${bytes.size / 1024} KB to TV...", 0.55f)
-            adbClient.pushBytes(bytes, remoteTemp).getOrThrow()
-
-            onProgress("Running pm install -r -d on TV...", 0.85f)
-            val installRes = adbClient.shell("pm install -r -d $remoteTemp")
-            adbClient.shell("rm -f $remoteTemp")
-            val ok = installRes.success && installRes.output.contains("Success", ignoreCase = true)
-            onProgress(if (ok) "Installed!" else "Install failed", 1.0f)
-            onLog("Direct URL Sideload", "${installRes.output} ($cleanUrl)", !ok)
-            ok
+            onProgress("Opening official Google Play Store page for $pkgId...", 0.5f)
+            if (adbClient.isConnected) {
+                val res = adbClient.shell(
+                    "am start -a android.intent.action.VIEW -d \"market://details?id=$pkgId\""
+                )
+                onProgress("Opened on TV Play Store", 1.0f)
+                onLog("Google Play Store (TV)", "Opened listing for $pkgId (${res.output.ifBlank { "OK" }})", !res.success)
+                res.success
+            } else {
+                val playIntent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=$pkgId")
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(playIntent)
+                onProgress("Opened Google Play Store", 1.0f)
+                onLog("Google Play Store", "Opened official listing for $pkgId", false)
+                true
+            }
         }.getOrElse { e ->
-            onLog("Direct URL Sideload Error", e.message ?: "Failed", true)
+            onLog("Google Play Store Link", e.message ?: "Could not open Play Store listing", true)
             false
         }
     }

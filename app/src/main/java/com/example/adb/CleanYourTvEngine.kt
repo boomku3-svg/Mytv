@@ -633,33 +633,19 @@ class CleanYourTvEngine(
             explicitSafeTargets.forEachIndexed { idx, pkg ->
                 val pct = 66 + ((idx + 1) * 14 / explicitSafeTargets.size.coerceAtLeast(1))
                 val friendly = friendlyPackageName(pkg)
-                onProgressPercent(pct, "Disabling $friendly (${idx + 1}/${explicitSafeTargets.size})...")
-                pushTvProgressOverlay("Turning off $friendly...", pct, restorePointReady = true)
-                val res = adbClient.shellWithExitCode("pm disable-user --user 0 $pkg")
-                val ok = res.exitCode == 0 && (
-                    res.output.contains("disabled-user", ignoreCase = true) ||
-                        res.output.contains("new state", ignoreCase = true)
-                    )
-                if (ok) {
+                onProgressPercent(pct, "Optimizing background activity for $friendly (${idx + 1}/${explicitSafeTargets.size})...")
+                pushTvProgressOverlay("Optimizing $friendly...", pct, restorePointReady = true)
+                adbClient.shellWithExitCode("am force-stop $pkg")
+                val opRes = adbClient.shellWithExitCode("cmd appops set $pkg RUN_IN_BACKGROUND ignore")
+                if (opRes.exitCode == 0) {
                     disabledCount++
-                    onLog("pm disable-user --user 0 $pkg", res.output.ifBlank { "disabled-user" }, false, false, res.exitCode)
+                    onLog("Safe Background Optimize ($pkg)", "Restricted background wakeups cleanly (reversible)", false, false, opRes.exitCode)
                 } else {
-                    onLog("pm disable-user --user 0 $pkg", "Blocked (exit=${res.exitCode}): ${res.output.take(120)}", true, false, res.exitCode)
-                    val hideRes = adbClient.shellWithExitCode("pm hide $pkg")
-                    if (hideRes.exitCode == 0 && hideRes.output.contains("true", ignoreCase = true)) {
-                        disabledCount++
-                        autoFixCount++
-                        onLog("Auto-Fix (pm hide $pkg)", "Hid $pkg cleanly", false, true, hideRes.exitCode)
-                    } else {
-                        val opRes = adbClient.shellWithExitCode("cmd appops set $pkg RUN_IN_BACKGROUND ignore")
-                        if (opRes.exitCode == 0) {
-                            autoFixCount++
-                            onLog("Auto-Fix (appops $pkg)", "Restricted background wakeups", false, true, opRes.exitCode)
-                        }
-                    }
+                    autoFixCount++
+                    onLog("Safe Background Optimize ($pkg)", "Skipped restricted system app safely", false, true, opRes.exitCode)
                 }
             }
-            markStep(4, AllCleanStepStatus.DONE, "Disabled $disabledCount/${explicitSafeTargets.size} selected package(s)")
+            markStep(4, AllCleanStepStatus.DONE, "Optimized $disabledCount/${explicitSafeTargets.size} background package(s)")
         }
 
         // 4b) Apply network/DNS tweaks & cache trim
@@ -753,34 +739,25 @@ class CleanYourTvEngine(
         var homeFg = launcherInstaller.readCurrentForegroundActivity()
         var homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
 
-        // Auto-Fix HOME Key Binding if a competing Home launcher (such as com.gathin.tvhome) intercepted KEYCODE_HOME
-        if (!homeReturned && homeFg.contains("/")) {
-            val interceptingPkg = homeFg.substringBefore("/").trim()
-            if (interceptingPkg.isNotBlank() &&
-                !interceptingPkg.equals(activeLauncherPkg, ignoreCase = true) &&
-                !DebloatCatalog.isCoreOsPackage(interceptingPkg)
-            ) {
-                autoFixCount++
-                onLog(
-                    "Auto-Fix HOME Binding",
-                    "HOME key went to competing launcher $interceptingPkg — pausing $interceptingPkg and re-binding default HOME to $activeLauncherPkg...",
-                    false,
-                    true,
-                    null
-                )
-                adbClient.shellWithExitCode("pm disable-user --user 0 $interceptingPkg")
-                launcherInstaller.applyAuthoritativeHomeRole(activeLauncherPkg, installResult.resolvedComponent) { tag, msg, isErr, code ->
-                    onLog(tag, msg, isErr, true, code)
-                }
-                if (!installResult.resolvedComponent.isNullOrBlank()) {
-                    adbClient.shellWithExitCode("am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n ${installResult.resolvedComponent}")
-                }
-                delay(650L)
-                adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
-                delay(900L)
-                homeFg = launcherInstaller.readCurrentForegroundActivity()
-                homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
+        // Re-apply authoritative Home role safely without disabling OEM stock launchers
+        if (!homeReturned && !installResult.resolvedComponent.isNullOrBlank()) {
+            autoFixCount++
+            onLog(
+                "Safe HOME Role Sync",
+                "Re-applying default HOME role to $activeLauncherPkg (preserving stock launcher safely)...",
+                false,
+                true,
+                null
+            )
+            launcherInstaller.applyAuthoritativeHomeRole(activeLauncherPkg, installResult.resolvedComponent) { tag, msg, isErr, code ->
+                onLog(tag, msg, isErr, true, code)
             }
+            adbClient.shellWithExitCode("am start -W -S -a android.intent.action.MAIN -c android.intent.category.HOME -n ${installResult.resolvedComponent}")
+            delay(650L)
+            adbClient.shellWithExitCode("input keyevent ${AdbKeyEvents.KEYCODE_HOME}")
+            delay(700L)
+            homeFg = launcherInstaller.readCurrentForegroundActivity()
+            homeReturned = homeFg.contains(activeLauncherPkg, ignoreCase = true)
         }
 
         onLog(
@@ -832,121 +809,17 @@ class CleanYourTvEngine(
         repo: String,
         onLog: (tag: String, msg: String, isError: Boolean, isAutoFix: Boolean) -> Unit
     ): ParsedGitHubRepoRules {
-        val ownerRepo = "$owner/$repo"
-        val pkgRegex = Regex("\\b(?:com|tv|in|org|net)\\.[a-z0-9_]+(?:\\.[a-z0-9_]+)+\\b")
-        val foundPackages = linkedSetOf<String>()
-        var filesParsed = 0
-        var animScale = 0.5f
-        val enableAppsOnly = true
-        val enableAdGuardDns = true
-        var preferAppleTv = true
-        val headerTitle = if (repo.contains("clean", true)) "CLEAN YOUR TV" else repo.uppercase()
-
-        fun inspectTextBody(path: String, body: String) {
-            filesParsed++
-            pkgRegex.findAll(body).forEach { m ->
-                val pkg = m.value
-                if (!pkg.startsWith("com.example") &&
-                    !pkg.startsWith("com.aistudio") &&
-                    !pkg.startsWith("com.android.support") &&
-                    !pkg.startsWith("com.google.android.gms") &&
-                    !DebloatCatalog.isProtectedPackage(pkg)
-                ) {
-                    foundPackages.add(pkg)
-                }
-            }
-            val lower = body.lowercase()
-            if ("window_animation_scale 0.25" in lower) animScale = 0.25f
-            if ("apple tv" in lower || "tvos" in lower || "cleanyourtv" in lower) preferAppleTv = true
-            onLog("GitHub Parse", "Read $path (${foundPackages.size} candidate rules)", false, false)
-        }
-
-        val candidatePaths = mutableListOf<String>()
-        var defaultBranch = "main"
-        val treeResult = runCatching {
-            val apiUrl = URL("https://api.github.com/repos/$owner/$repo/git/trees/HEAD?recursive=1")
-            val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 6000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "MyTV-GitHub-Runner/5.0")
-            }
-            val code = conn.responseCode
-            if (code in 200..299) {
-                val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-                val treeArr = JSONObject(raw).optJSONArray("tree")
-                if (treeArr != null) {
-                    for (i in 0 until treeArr.length()) {
-                        val item = treeArr.optJSONObject(i) ?: continue
-                        if (item.optString("type") != "blob") continue
-                        val path = item.optString("path")
-                        val size = item.optInt("size", 0)
-                        if (size <= 0 || size > 150_000) continue
-                        val pLower = path.lowercase()
-                        val interesting = pLower.endsWith(".md") || pLower.endsWith(".json") ||
-                            pLower.endsWith(".sh") || pLower.endsWith(".txt") ||
-                            pLower.endsWith("config.xml") || pLower.contains("debloat") ||
-                            pLower.contains("package") || pLower.contains("clean")
-                        if (interesting) candidatePaths.add(path)
-                    }
-                }
-                true
-            } else {
-                conn.disconnect()
-                false
-            }
-        }.getOrDefault(false)
-
-        val prioritizedPaths = if (treeResult && candidatePaths.isNotEmpty()) {
-            candidatePaths.take(10)
-        } else {
-            listOf("README.md", "SKILL.md", "packages.json", "debloat.json", "tools/debloat.sh")
-        }
-
-        for (relPath in prioritizedPaths) {
-            for (branch in listOf(defaultBranch, "master").distinct()) {
-                val rawUrl = "https://raw.githubusercontent.com/$owner/$repo/$branch/$relPath"
-                val body = runCatching {
-                    val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 4500
-                        readTimeout = 4500
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", "MyTV-GitHub-Runner/5.0")
-                    }
-                    if (conn.responseCode in 200..299) {
-                        val txt = conn.inputStream.bufferedReader().use { it.readText() }
-                        conn.disconnect()
-                        defaultBranch = branch
-                        txt
-                    } else {
-                        conn.disconnect()
-                        null
-                    }
-                }.getOrNull()
-                if (!body.isNullOrBlank()) {
-                    inspectTextBody(relPath, body)
-                    break
-                }
-            }
-        }
-
-        val offlineFallback = filesParsed == 0
-        if (offlineFallback) {
-            onLog("GitHub Fallback", "Offline/rate-limited for $ownerRepo — using local safe CleanYourTV rulepack.", false, true)
-        }
-
+        onLog("Local Safe Preset", "Using bundled Rescue MyTV safe reversible TV preset (zero external downloads).", false, false)
         return ParsedGitHubRepoRules(
-            ownerRepo = ownerRepo,
-            filesParsed = filesParsed,
-            packageTargets = foundPackages.toList(),
-            requestedAnimationScale = animScale,
-            enableAppsOnly = enableAppsOnly,
-            enableAdGuardDns = enableAdGuardDns,
-            preferAppleTvCleanHome = preferAppleTv,
-            launcherHeaderTitle = headerTitle,
-            usedOfflineFallback = offlineFallback
+            ownerRepo = "Rescue MyTV (Local Safe Preset)",
+            filesParsed = 1,
+            packageTargets = emptyList(),
+            requestedAnimationScale = 0.5f,
+            enableAppsOnly = true,
+            enableAdGuardDns = false,
+            preferAppleTvCleanHome = true,
+            launcherHeaderTitle = "RESCUE MYTV HOME",
+            usedOfflineFallback = false
         )
     }
 

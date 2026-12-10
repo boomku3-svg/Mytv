@@ -177,19 +177,16 @@ class SafeDebloatEngine(
 
         safeTargets.forEachIndexed { index, rule ->
             val progress = 0.15f + (0.80f * (index.toFloat() / total.toFloat()))
-            onProgress("Disabling ${rule.displayName} (${index + 1}/$total)...", progress)
-            val cmd = "pm disable-user --user 0 ${rule.packageName}"
+            onProgress("Optimizing ${rule.displayName} (${index + 1}/$total)...", progress)
+            adbClient.shell("am force-stop ${rule.packageName}")
+            val cmd = "cmd appops set ${rule.packageName} RUN_IN_BACKGROUND ignore"
             val res = adbClient.shell(cmd)
-            val verified = res.success && (
-                res.output.contains("disabled-user", ignoreCase = true) ||
-                    res.output.contains("new state", ignoreCase = true)
-                )
-            if (verified) {
+            if (res.success) {
                 disabledCount++
-                onLog(cmd, res.output.ifBlank { "disabled-user" }, false)
+                onLog("Safe Background Optimize (${rule.packageName})", "Restricted background wakeups cleanly (100% reversible)", false)
             } else {
                 failed.add(rule.packageName)
-                onLog(cmd, res.output.ifBlank { res.errorMessage ?: "Not installed on this TV" }, true)
+                onLog("Safe Background Optimize (${rule.packageName})", res.output.ifBlank { res.errorMessage ?: "Not installed on this TV" }, true)
             }
         }
 
@@ -232,13 +229,14 @@ class SafeDebloatEngine(
 
         for ((index, task) in queue.withIndex()) {
             onProgress("Restoring ${task.packageName} (${index + 1}/$total)...", index.toFloat() / total)
+            adbClient.shell("cmd appops set ${task.packageName} RUN_IN_BACKGROUND allow")
             val cmd = "pm enable ${task.packageName}"
             val res = adbClient.shell(cmd)
             if (res.success) {
                 tvRepository.completeRestoreTask(task.id)
                 restored++
                 remaining--
-                onLog(cmd, res.output.ifBlank { "enabled" }, false)
+                onLog("Restore (${task.packageName})", "Restored background policy & enabled state", false)
             } else {
                 onLog(cmd, res.errorMessage ?: "Connection interrupted — queue saved for resume", true)
                 return restored to remaining
@@ -440,12 +438,10 @@ class SafeDebloatEngine(
         val enabledSet = parsePackageList(adbClient.shellWithExitCode("pm list packages -e").output)
         val detectedStock = DebloatCatalog.STOCK_LAUNCHER_PACKAGES.firstOrNull { it in enabledSet }
 
-        if (disableStockAfterVerify && verified && detectedStock != null) {
-            onProgress("Disabling stock launcher ($detectedStock)...", 0.95f)
-            val disableRes = adbClient.shellWithExitCode("pm disable-user --user 0 $detectedStock")
-            onLog("pm disable-user --user 0 $detectedStock [exit=${disableRes.exitCode}]", disableRes.output, !disableRes.success)
-            if (disableRes.success) {
-                adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
+        if (verified) {
+            adbClient.shellWithExitCode("cmd package set-home-activity $MYTV_LAUNCHER_COMPONENT")
+            if (detectedStock != null) {
+                onLog("Safe Home Guard", "Preserved stock launcher ($detectedStock) enabled for 1-tap switching.", false)
             }
         }
 

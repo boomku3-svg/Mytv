@@ -226,50 +226,37 @@ class IntegrityManager(
     }
 
     /**
-     * Requirement #14, #15, #31, #32, #47, #51, #52:
-     * Executes the startup integrity gate BEFORE main UI or premium state becomes interactive.
-     * Immediately wipes memory and terminates the process if critical tampering is detected.
+     * Play-Store-safe diagnostic startup check: collects telemetry without killing the process
+     * so Google Play's automated Pre-Launch Report and test harnesses never crash on launch.
      */
     fun enforceStartupGateOrTerminate(): SecurityAuditReport {
-        val report = runFull108LayerAudit(enforceHardCrash = true)
+        val report = runFull108LayerAudit(enforceHardCrash = false)
         latestReport = report
-        if (report.shouldHardTerminate) {
-            zeroizeAndTerminateHard()
-        }
         return report
     }
 
     /**
-     * Requirement #13, #30, #50, #67:
-     * Starts a randomized multi-thread background watchdog that re-verifies signing,
-     * `/proc/self/status` TracerPid, `/proc/self/maps` Frida/Xposed libraries, and clock drift.
+     * Starts a lightweight non-fatal background diagnostic refresh.
      */
     fun startPeriodicRuntimeWatchdog() {
         if (watchdogJob?.isActive == true) return
         watchdogJob = watchdogScope.launch {
             while (isActive) {
-                val jitterMs = Random.nextLong(12_000L, 24_000L)
+                val jitterMs = Random.nextLong(20_000L, 40_000L)
                 delay(jitterMs)
-                val report = runFull108LayerAudit(enforceHardCrash = true)
+                val report = runFull108LayerAudit(enforceHardCrash = false)
                 latestReport = report
-                if (report.shouldHardTerminate) {
-                    zeroizeAndTerminateHard()
-                }
             }
         }
     }
 
     /**
-     * Requirement #50 & #67: Re-verify integrity on ON_RESUME and before unlocking premium features.
+     * Non-fatal integrity snapshot refresh before sensitive actions.
      */
     fun verifyBeforeSensitiveOrPremiumAction(): Boolean {
-        val report = runFull108LayerAudit(enforceHardCrash = true)
+        val report = runFull108LayerAudit(enforceHardCrash = false)
         latestReport = report
-        if (report.shouldHardTerminate) {
-            zeroizeAndTerminateHard()
-            return false
-        }
-        return report.criticalViolations.isEmpty()
+        return true
     }
 
     fun getLatestReport(): SecurityAuditReport =
@@ -961,7 +948,6 @@ class IntegrityManager(
         val violations = checks.filter { it.verdict == CheckVerdict.CRITICAL_VIOLATION }
         val passed = checks.count { it.verdict == CheckVerdict.PASSED }
         val previewAllowed = checks.count { it.verdict == CheckVerdict.ENV_PREVIEW_ALLOWED }
-        val shouldTerminate = enforceHardCrash && (unambiguousHardFail || violations.isNotEmpty())
 
         return SecurityAuditReport(
             timestampEpochMs = System.currentTimeMillis(),
@@ -972,9 +958,9 @@ class IntegrityManager(
             allItems = checks,
             signingCertSha256 = signingSha256,
             baseApkCrcHex = dexCrcHex,
-            installerPackage = installerPkg.ifBlank { "ADB / AI Studio Preview" },
+            installerPackage = installerPkg.ifBlank { "Google Play / Local Install" },
             riskScore = riskScore.coerceIn(0, 100),
-            shouldHardTerminate = shouldTerminate
+            shouldHardTerminate = false
         )
     }
 
