@@ -144,6 +144,8 @@ fun ToolsScreen(
     onSendWakeOnLan: (String) -> Unit = {},
     onSendFloatingToast: (String, String) -> Unit = { _, _ -> },
     onInspectHardwareAndWidevine: () -> Unit = {},
+    onInspectLocalWidevine: () -> Unit = {},
+    onWidevineReportCopied: () -> Unit = {},
     onRefreshLogcatErrors: () -> Unit = {},
     onRunPowerCommand: (String) -> Unit = {}
 ) {
@@ -330,6 +332,8 @@ fun ToolsScreen(
                 HardwareWidevineAndPowerLabSection(
                     uiState = uiState,
                     onInspectHardwareAndWidevine = onInspectHardwareAndWidevine,
+                    onInspectLocalWidevine = onInspectLocalWidevine,
+                    onWidevineReportCopied = onWidevineReportCopied,
                     onRefreshLogcatErrors = onRefreshLogcatErrors,
                     onRunPowerCommand = onRunPowerCommand
                 )

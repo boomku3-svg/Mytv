@@ -741,6 +741,8 @@ private fun MyTvControllerShell(viewModel: MainViewModel) {
                                             onSendWakeOnLan = viewModel::sendWakeOnLanToTv,
                                             onSendFloatingToast = viewModel::sendFloatingGlassToastToTv,
                                             onInspectHardwareAndWidevine = viewModel::inspectFullHardwareAndWidevine,
+                                            onInspectLocalWidevine = viewModel::inspectLocalDeviceWidevine,
+                                            onWidevineReportCopied = viewModel::onWidevineReportCopied,
                                             onRefreshLogcatErrors = viewModel::refreshLiveLogcatErrors,
                                             onRunPowerCommand = viewModel::runPowerMenuCommand
                                         )

@@ -6,6 +6,7 @@ import com.example.adb.DnsBenchmarkResult
 import com.example.adb.LauncherTakeoverResult
 import com.example.adb.TvHardwareSpecReport
 import com.example.adb.TvRemoteFileEntry
+import com.example.adb.WidevineDiagnosticReport
 import com.example.ai.AiWallpaperUiState
 import com.example.cleanyourtv.AdbUnifiedState
 import com.example.cleanyourtv.CleanYourTvHubState
@@ -112,6 +113,8 @@ data class MainUiState(
     val dnsBenchmarkResults: List<DnsBenchmarkResult> = emptyList(),
     val isRunningDnsBenchmark: Boolean = false,
     val hardwareSpecReport: TvHardwareSpecReport = TvHardwareSpecReport(),
+    val widevineDiagnosticReport: WidevineDiagnosticReport? = null,
+    val isScanningWidevine: Boolean = false,
     val logcatErrorLines: List<String> = emptyList(),
     val topStorageApps: List<Pair<String, String>> = emptyList(),
     val nightFilterEnabled: Boolean = false,

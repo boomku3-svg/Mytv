@@ -573,36 +573,38 @@ fun NetworkAndWakeOnLanStudioSection(
 fun HardwareWidevineAndPowerLabSection(
     uiState: MainUiState,
     onInspectHardwareAndWidevine: () -> Unit,
+    onInspectLocalWidevine: () -> Unit = {},
+    onWidevineReportCopied: () -> Unit = {},
     onRefreshLogcatErrors: () -> Unit,
     onRunPowerCommand: (String) -> Unit
 ) {
     val extended = LocalMyTvColors.current
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // 1. Hardware & Widevine L1/L3 DRM Inspector
-        CartoonPopCard(borderColor = extended.glowStart) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        // 1. Dedicated Widevine DRM & Playback Diagnostic Tool (ADB TV + Local MediaDrm)
+        WidevineDiagnosticCard(
+            report = uiState.widevineDiagnosticReport,
+            isScanning = uiState.isScanningWidevine,
+            isTvConnected = uiState.connectionStatus == com.example.viewmodel.ConnectionStatus.CONNECTED,
+            onScanTvOverAdb = onInspectHardwareAndWidevine,
+            onScanLocalDevice = onInspectLocalWidevine,
+            onReportCopied = onWidevineReportCopied
+        )
+
+        // 1b. Full TV Hardware & SoC Spec Card (shown after an ADB TV scan)
+        val spec = uiState.hardwareSpecReport
+        if (spec.hasScanned) {
+            CartoonPopCard(borderColor = extended.glowStart) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Icon(Icons.Filled.Memory, contentDescription = null, tint = extended.glowStart)
                     Column {
-                        Text("Hardware, SoC & Widevine L1/L3 DRM Inspector", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                        Text("Reads CPU cores, ABI, Android security patch, 4K Widevine DRM certification & MAC address.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("TV Hardware & SoC Spec Sheet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text("${spec.manufacturer} • ${spec.model}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Button(
-                    onClick = onInspectHardwareAndWidevine,
-                    modifier = Modifier.testTag("scan_hardware_drm_btn")
-                ) {
-                    Text("Scan TV Spec", fontWeight = FontWeight.Bold)
-                }
-            }
-
-            val spec = uiState.hardwareSpecReport
-            if (spec != null) {
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -612,13 +614,12 @@ fun HardwareWidevineAndPowerLabSection(
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("${spec.manufacturer} • ${spec.model}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                        Text("SoC / Board: ${spec.socBoard} (${spec.cpuCores} cores • ${spec.cpuAbiList})", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
+                        val coreLabel = if (spec.cpuCores > 0) "${spec.cpuCores} cores" else "Unknown cores"
+                        Text("SoC / Board: ${spec.socBoard} ($coreLabel • ${spec.cpuAbiList})", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
                         Text("Android: ${spec.androidVersion} • Security Patch: ${spec.securityPatch}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
-                        Text("Display: ${spec.displayResolution} (${spec.displayDpi} dpi) • HDR: ${spec.hdrFormats}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
-                        Text("Widevine DRM: ${spec.widevineDrmStatus}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = extended.success)
+                        Text("Display: ${spec.displayResolution} (${spec.displayDpi}) • HDR: ${spec.hdrFormats}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
                         Text("Audio Output: ${spec.audioOutputSummary}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
-                        Text("SDK: ${spec.sdkInt} • MAC: ${spec.macAddress}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
+                        Text("SDK: ${spec.sdkInt} • MAC: ${spec.macAddress.ifBlank { "Restricted" }}", style = MaterialTheme.typography.bodySmall, fontFamily = JetBrainsMonoFamily)
                     }
                 }
             }

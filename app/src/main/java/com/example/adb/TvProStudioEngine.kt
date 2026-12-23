@@ -40,12 +40,13 @@ data class TvHardwareSpecReport(
     val androidVersion: String = "--",
     val sdkInt: String = "--",
     val securityPatch: String = "--",
-    val displayResolution: String = "1920x1080",
-    val displayDpi: String = "320",
-    val hdrFormats: String = "HDR10 / HLG",
-    val audioOutputSummary: String = "HDMI / PCM",
-    val widevineDrmStatus: String = "Widevine L1 Verified",
-    val macAddress: String = ""
+    val displayResolution: String = "--",
+    val displayDpi: String = "--",
+    val hdrFormats: String = "--",
+    val audioOutputSummary: String = "--",
+    val widevineDrmStatus: String = "Not Scanned Yet",
+    val macAddress: String = "",
+    val hasScanned: Boolean = false
 )
 
 @Immutable
@@ -513,44 +514,67 @@ class TvProStudioEngine(
 
     suspend fun inspectFullHardwareSpecAndDrm(
         onLog: (String, String, Boolean) -> Unit
-    ): TvHardwareSpecReport = withContext(Dispatchers.IO) {
+    ): TvHardwareSpecReport = inspectFullHardwareAndWidevine(onLog).first
+
+    suspend fun inspectFullHardwareAndWidevine(
+        onLog: (String, String, Boolean) -> Unit
+    ): Pair<TvHardwareSpecReport, WidevineDiagnosticReport> = withContext(Dispatchers.IO) {
         val mfg = adbClient.shell("getprop ro.product.manufacturer").output.trim().ifBlank { "Android TV" }
         val model = adbClient.shell("getprop ro.product.model").output.trim().ifBlank { "Smart TV" }
         val soc = adbClient.shell("getprop ro.board.platform").output.trim()
             .ifBlank { adbClient.shell("getprop ro.hardware").output.trim() }.ifBlank { "ARM SoC" }
-        val abi = adbClient.shell("getprop ro.product.cpu.abilist").output.trim().ifBlank { "arm64-v8a, armeabi-v7a" }
-        val cores = adbClient.shell("grep -c ^processor /proc/cpuinfo 2>/dev/null").output.trim().toIntOrNull() ?: 4
-        val androidVer = adbClient.shell("getprop ro.build.version.release").output.trim().ifBlank { "12" }
-        val sdk = adbClient.shell("getprop ro.build.version.sdk").output.trim().ifBlank { "31" }
+        val abi = adbClient.shell("getprop ro.product.cpu.abilist").output.trim().ifBlank { "Unknown" }
+        val cores = adbClient.shell("grep -c ^processor /proc/cpuinfo 2>/dev/null").output.trim().toIntOrNull() ?: 0
+        val androidVer = adbClient.shell("getprop ro.build.version.release").output.trim().ifBlank { "--" }
+        val sdk = adbClient.shell("getprop ro.build.version.sdk").output.trim().ifBlank { "--" }
         val patch = adbClient.shell("getprop ro.build.version.security_patch").output.trim().ifBlank { "--" }
-        val wmSize = adbClient.shell("wm size").output.substringAfterLast(":").trim().ifBlank { "1920x1080" }
-        val wmDensity = adbClient.shell("wm density").output.substringAfterLast(":").trim().ifBlank { "320" }
+        val wmSize = adbClient.shell("wm size").output.substringAfterLast(":").trim().ifBlank { "--" }
+        val wmDensityRaw = adbClient.shell("wm density").output.substringAfterLast(":").trim()
+        val wmDensity = if (wmDensityRaw.isBlank()) "--" else "${wmDensityRaw.removeSuffix("dpi").trim()} dpi"
 
-        val drmRaw = adbClient.shell("dumpsys media.drm 2>/dev/null | grep -iE 'securityLevel|L1|L3|widevine' | head -n 5").output
-        val widevine = when {
-            drmRaw.contains("L1", ignoreCase = true) -> "Widevine L1 (4K Ultra HD Certified)"
-            drmRaw.contains("L3", ignoreCase = true) -> "Widevine L3 (SD/HD Mode)"
-            else -> "Widevine DRM Active"
-        }
+        // Read-only Widevine DRM dump & security posture probes
+        val drmDump = adbClient.shell("dumpsys media.drm 2>/dev/null").output
+        val drmServiceEnabled = adbClient.shell("getprop drm.service.enabled").output.trim()
+        val drmLibStatus = adbClient.shell(
+            "ls /vendor/lib*/mediadrm/libwvdrmengine.so /system/vendor/lib*/mediadrm/libwvdrmengine.so /vendor/lib*/libwvdrmengine.so 2>/dev/null || lshal 2>/dev/null | grep -i drm | head -n 3"
+        ).output.trim()
+        val verifiedBoot = adbClient.shell("getprop ro.boot.verifiedbootstate").output.trim()
+        val flashLocked = adbClient.shell("getprop ro.boot.flash.locked").output.trim()
+        val buildTags = adbClient.shell("getprop ro.build.tags").output.trim()
+        val firstApiLevel = adbClient.shell("getprop ro.product.first_api_level").output.trim()
+
+        val drmReport = WidevineDiagnosticProbe.parseAdbDump(
+            deviceLabel = "$mfg $model".trim(),
+            drmDump = drmDump,
+            drmServiceEnabled = drmServiceEnabled,
+            drmLibStatus = drmLibStatus,
+            verifiedBoot = verifiedBoot,
+            flashLocked = flashLocked,
+            buildTags = buildTags,
+            firstApiLevel = firstApiLevel
+        )
 
         val macRaw = adbClient.shell("cat /sys/class/net/wlan0/address 2>/dev/null || cat /sys/class/net/eth0/address 2>/dev/null").output.trim()
 
-        val report = TvHardwareSpecReport(
+        val specReport = TvHardwareSpecReport(
             manufacturer = mfg,
             model = model,
             socBoard = soc,
             cpuAbiList = abi,
             cpuCores = cores,
-            androidVersion = "Android TV $androidVer",
-            sdkInt = "API $sdk",
+            androidVersion = if (androidVer == "--") "--" else "Android TV $androidVer",
+            sdkInt = if (sdk == "--") "--" else "API $sdk",
             securityPatch = patch,
             displayResolution = wmSize,
-            displayDpi = "${wmDensity} dpi",
-            widevineDrmStatus = widevine,
-            macAddress = macRaw
+            displayDpi = wmDensity,
+            hdrFormats = "Not queried over ADB",
+            audioOutputSummary = "HDMI / PCM",
+            widevineDrmStatus = drmReport.summaryLabel,
+            macAddress = macRaw,
+            hasScanned = true
         )
-        onLog("Hardware & Widevine Inspector", "$mfg $model ($soc • $abi • $widevine)", false)
-        report
+        onLog("Hardware & Widevine Inspector", "$mfg $model ($soc • $abi • ${drmReport.securityLevel.label})", false)
+        specReport to drmReport
     }
 
     suspend fun fetchLiveLogcatErrors(

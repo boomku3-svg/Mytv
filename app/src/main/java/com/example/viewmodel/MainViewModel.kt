@@ -24,6 +24,7 @@ import com.example.adb.SafeDebloatEngine
 import com.example.adb.TvNetworkDiscovery
 import com.example.adb.TvProStudioEngine
 import com.example.adb.TvProToolbox
+import com.example.adb.WidevineDiagnosticProbe
 import com.example.adb.connection.TvConnectionManager
 import com.example.addons.AddonRegistry
 import com.example.ai.AiAutoFixEngine
@@ -3260,15 +3261,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun inspectFullHardwareAndWidevine() {
         if (!ensureConnected()) return
         viewModelScope.launch {
-            val report = proStudioEngine.inspectFullHardwareSpecAndDrm(::appendLog)
+            _uiState.update { it.copy(isScanningWidevine = true) }
+            try {
+                val (specReport, drmReport) = proStudioEngine.inspectFullHardwareAndWidevine(::appendLog)
+                _uiState.update {
+                    it.copy(
+                        hardwareSpecReport = specReport,
+                        widevineDiagnosticReport = drmReport,
+                        isScanningWidevine = false,
+                        savedMacAddress = specReport.macAddress.ifBlank { it.savedMacAddress }
+                    )
+                }
+                showBanner("Widevine scanned on TV: ${drmReport.securityLevel.label}")
+            } catch (t: Throwable) {
+                _uiState.update { it.copy(isScanningWidevine = false) }
+                showBanner("Failed to scan TV DRM (${t.localizedMessage ?: t.javaClass.simpleName})", isError = true)
+            }
+        }
+    }
+
+    fun inspectLocalDeviceWidevine() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(isScanningWidevine = true) }
+            val drmReport = WidevineDiagnosticProbe.inspectLocalDevice()
             _uiState.update {
                 it.copy(
-                    hardwareSpecReport = report,
-                    savedMacAddress = report.macAddress.ifBlank { it.savedMacAddress }
+                    widevineDiagnosticReport = drmReport,
+                    isScanningWidevine = false
                 )
             }
-            showBanner("Hardware & DRM scanned: ${report.manufacturer} ${report.model} (${report.widevineDrmStatus})")
+            appendLog("Local Widevine Check", "${drmReport.deviceLabel} • ${drmReport.securityLevel.label} (System ID: ${drmReport.systemId})")
+            showBanner("This device reports ${drmReport.securityLevel.label}")
         }
+    }
+
+    fun onWidevineReportCopied() {
+        showBanner("Widevine diagnostic report copied to clipboard.")
     }
 
     fun refreshLiveLogcatErrors() {
