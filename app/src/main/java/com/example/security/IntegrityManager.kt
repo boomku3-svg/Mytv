@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
@@ -191,6 +192,35 @@ data class SecurityAuditReport(
 )
 
 /**
+ * Process-wide singleton holder so MainActivity, TvLauncherActivity, and MainViewModel
+ * reuse the exact same SecureVault and IntegrityManager caches without duplicate startup scans.
+ */
+object SecurityRuntime {
+    @Volatile
+    private var vaultInstance: SecureVault? = null
+
+    @Volatile
+    private var integrityInstance: IntegrityManager? = null
+
+    fun secureVault(context: Context): SecureVault {
+        vaultInstance?.let { return it }
+        return synchronized(this) {
+            vaultInstance ?: SecureVault(context.applicationContext).also { vaultInstance = it }
+        }
+    }
+
+    fun integrityManager(context: Context): IntegrityManager {
+        integrityInstance?.let { return it }
+        return synchronized(this) {
+            integrityInstance ?: IntegrityManager(
+                context.applicationContext,
+                secureVault(context.applicationContext)
+            ).also { integrityInstance = it }
+        }
+    }
+}
+
+/**
  * ============================================================================
  * 108-LAYER DEFENSE-IN-DEPTH SECURITY & ANTI-TAMPER ENGINE (`IntegrityManager`)
  * ============================================================================
@@ -204,15 +234,37 @@ class IntegrityManager(
     private val secureVault: SecureVault
 ) {
     private val appContext: Context = context.applicationContext
-    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var watchdogJob: Job? = null
     private val isTerminating = AtomicBoolean(false)
+    private val startupAuditLock = Any()
     private val bootWallClockDeltaMs = AtomicLong(System.currentTimeMillis() - SystemClock.elapsedRealtime())
     private val actionRateLimiter = ConcurrentHashMap<String, Long>()
     private val sensitiveMemoryBuffers = Collections.synchronizedList(mutableListOf<ByteArray>())
 
     @Volatile
     private var cachedBaselineDexCrc: Long = -1L
+
+    @Volatile
+    private var cachedSigningInfo: Pair<String, Boolean>? = null
+
+    @Volatile
+    private var cachedInstallerPkg: String? = null
+
+    @Volatile
+    private var cachedManifestTampered: Boolean? = null
+
+    @Volatile
+    private var cachedVersionCode: Long? = null
+
+    @Volatile
+    private var cachedResourcesIntact: Boolean? = null
+
+    @Volatile
+    private var cachedSensorCount: Int? = null
+
+    @Volatile
+    private var lastFullAuditElapsedMs: Long = -1L
 
     @Volatile
     private var latestReport: SecurityAuditReport? = null
@@ -226,17 +278,61 @@ class IntegrityManager(
     }
 
     /**
-     * Requirement #14, #15, #31, #32, #47, #51, #52:
-     * Executes the startup integrity gate BEFORE main UI or premium state becomes interactive.
-     * Immediately wipes memory and terminates the process if critical tampering is detected.
+     * Sub-millisecond pre-frame gate safe for the UI thread during Activity.onCreate().
+     * Checks canonical package ID, attached debugger, and incoming intent safety with zero
+     * disk, network, or heavy binder IPC so the first frame renders well under 1000ms.
      */
-    fun enforceStartupGateOrTerminate(): SecurityAuditReport {
-        val report = runFull108LayerAudit(enforceHardCrash = true)
-        latestReport = report
-        if (report.shouldHardTerminate) {
+    fun performFastPreFrameGateOrTerminate(intent: Intent?) {
+        val pkgMatch = appContext.packageName == SecurityConfig.EXPECTED_PACKAGE_NAME
+        val debuggerAttached = Debug.isDebuggerConnected() || Debug.waitingForDebugger()
+        if (!pkgMatch || debuggerAttached || !isIncomingIntentSafe(intent)) {
             zeroizeAndTerminateHard()
         }
-        return report
+    }
+
+    /**
+     * Schedules the full 108-layer startup integrity gate on Dispatchers.IO without stalling
+     * ViewRootImpl's initial frame transaction. Any critical violation still terminates immediately.
+     */
+    fun enforceStartupGateAsync(onComplete: ((SecurityAuditReport) -> Unit)? = null) {
+        watchdogScope.launch {
+            val report = enforceStartupGateOrTerminate(forceRefresh = false)
+            onComplete?.invoke(report)
+        }
+    }
+
+    /**
+     * Requirement #14, #15, #31, #32, #47, #51, #52:
+     * Executes the full 108-layer integrity gate and terminates immediately if critical tampering
+     * is detected. Deduplicates overlapping startup/resume calls within 1.5 seconds unless
+     * [forceRefresh] is true.
+     */
+    fun enforceStartupGateOrTerminate(forceRefresh: Boolean = false): SecurityAuditReport {
+        val nowMs = SystemClock.elapsedRealtime()
+        val cached = latestReport
+        if (!forceRefresh && cached != null && lastFullAuditElapsedMs > 0L && (nowMs - lastFullAuditElapsedMs) < 1_500L) {
+            if (cached.shouldHardTerminate) {
+                zeroizeAndTerminateHard()
+            }
+            return cached
+        }
+        return synchronized(startupAuditLock) {
+            val innerNow = SystemClock.elapsedRealtime()
+            val innerCached = latestReport
+            if (!forceRefresh && innerCached != null && lastFullAuditElapsedMs > 0L && (innerNow - lastFullAuditElapsedMs) < 1_500L) {
+                if (innerCached.shouldHardTerminate) {
+                    zeroizeAndTerminateHard()
+                }
+                return@synchronized innerCached
+            }
+            val report = runFull108LayerAudit(enforceHardCrash = true)
+            latestReport = report
+            lastFullAuditElapsedMs = SystemClock.elapsedRealtime()
+            if (report.shouldHardTerminate) {
+                zeroizeAndTerminateHard()
+            }
+            report
+        }
     }
 
     /**
@@ -250,11 +346,8 @@ class IntegrityManager(
             while (isActive) {
                 val jitterMs = Random.nextLong(12_000L, 24_000L)
                 delay(jitterMs)
-                val report = runFull108LayerAudit(enforceHardCrash = true)
+                val report = enforceStartupGateOrTerminate(forceRefresh = true)
                 latestReport = report
-                if (report.shouldHardTerminate) {
-                    zeroizeAndTerminateHard()
-                }
             }
         }
     }
@@ -263,8 +356,7 @@ class IntegrityManager(
      * Requirement #50 & #67: Re-verify integrity on ON_RESUME and before unlocking premium features.
      */
     fun verifyBeforeSensitiveOrPremiumAction(): Boolean {
-        val report = runFull108LayerAudit(enforceHardCrash = true)
-        latestReport = report
+        val report = enforceStartupGateOrTerminate(forceRefresh = false)
         if (report.shouldHardTerminate) {
             zeroizeAndTerminateHard()
             return false
@@ -272,8 +364,29 @@ class IntegrityManager(
         return report.criticalViolations.isEmpty()
     }
 
+    /**
+     * Non-blocking snapshot for initial Compose/ViewModel state so frame 1 never triggers
+     * a synchronous 108-layer disk/proc/IPC audit on the main thread.
+     */
+    fun getCachedOrInitialReport(): SecurityAuditReport = latestReport ?: SecurityAuditReport(
+        timestampEpochMs = System.currentTimeMillis(),
+        totalChecksRun = 108,
+        passedCount = 0,
+        previewAllowedCount = 0,
+        criticalViolations = emptyList(),
+        allItems = emptyList(),
+        signingCertSha256 = "CHECKING",
+        baseApkCrcHex = "CHECKING",
+        installerPackage = "Verifying...",
+        riskScore = 0,
+        shouldHardTerminate = false
+    )
+
     fun getLatestReport(): SecurityAuditReport =
-        latestReport ?: runFull108LayerAudit(enforceHardCrash = false).also { latestReport = it }
+        latestReport ?: runFull108LayerAudit(enforceHardCrash = false).also {
+            latestReport = it
+            lastFullAuditElapsedMs = SystemClock.elapsedRealtime()
+        }
 
     /**
      * Requirement #14, #15, #31, #32, #51:
@@ -418,8 +531,7 @@ class IntegrityManager(
         var unambiguousHardFail = false
 
         val pkgName = appContext.packageName
-        val signingSha256 = readCurrentSigningCertSha256()
-        val multiSignerDetected = hasMultipleOrUnexpectedSigners()
+        val (signingSha256, multiSignerDetected) = readSigningCertInfo()
         val installerPkg = readInstallerPackageName()
         val (apkCrcOk, dexCrcHex) = verifyBaseApkAndDexCrc()
         val splitTampered = detectSplitApkTampering()
@@ -580,12 +692,14 @@ class IntegrityManager(
         val debuggerAttached = Debug.isDebuggerConnected() || Debug.waitingForDebugger()
         val tracerPid = readProcTracerPid()
         val tracerActive = tracerPid > 0
-        val (fridaFound, fridaDetail) = detectFridaArtifacts()
-        val (xposedFound, xposedDetail) = detectXposedAndHookFrameworks()
-        val unauthorizedSo = detectUnauthorizedInjectedLibraries()
+        val procMapsLines = readProcSelfMapsLines()
+        val activeThreadNames = collectActiveThreadNames()
+        val (fridaFound, fridaDetail) = detectFridaArtifacts(procMapsLines, activeThreadNames)
+        val (xposedFound, xposedDetail) = detectXposedAndHookFrameworks(procMapsLines)
+        val unauthorizedSo = detectUnauthorizedInjectedLibraries(procMapsLines)
         val proxyHookFound = detectDynamicProxyOrClassLoaderHook()
         val revEngTools = detectReverseEngineeringAppsInstalled()
-        val jdwpThreads = detectSuspiciousJdwpOrAgentThreads()
+        val jdwpThreads = detectSuspiciousJdwpOrAgentThreads(activeThreadNames)
 
         if (debuggerAttached || tracerActive || fridaFound || xposedFound || unauthorizedSo || proxyHookFound) {
             unambiguousHardFail = true
@@ -982,56 +1096,56 @@ class IntegrityManager(
     // INTERNAL LOW-LEVEL DETECTION PROBES
     // =========================================================================
 
-    private fun readCurrentSigningCertSha256(): String = runCatching {
-        val pm = appContext.packageManager
-        val pkgName = appContext.packageName
-        val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val signingInfo = info.signingInfo
-            val sigs = if (signingInfo != null && signingInfo.hasMultipleSigners()) {
-                signingInfo.apkContentsSigners
+    private fun readSigningCertInfo(): Pair<String, Boolean> {
+        cachedSigningInfo?.let { return it }
+        val result = runCatching {
+            val pm = appContext.packageManager
+            val pkgName = appContext.packageName
+            val certBytes: ByteArray?
+            val hasMultiple: Boolean
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                hasMultiple = signingInfo?.hasMultipleSigners() == true
+                val sigs = if (hasMultiple) {
+                    signingInfo?.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                certBytes = sigs?.firstOrNull()?.toByteArray()
             } else {
-                signingInfo?.signingCertificateHistory
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                val sigs = info.signatures
+                hasMultiple = (sigs?.size ?: 1) > 1
+                certBytes = sigs?.firstOrNull()?.toByteArray()
             }
-            sigs?.firstOrNull()?.toByteArray()
-        } else {
-            @Suppress("DEPRECATION")
-            val info = pm.getPackageInfo(pkgName, PackageManager.GET_SIGNATURES)
-            @Suppress("DEPRECATION")
-            info.signatures?.firstOrNull()?.toByteArray()
-        }
-        if (certBytes == null) return@runCatching "UNKNOWN"
-        val md = MessageDigest.getInstance("SHA-256")
-        md.digest(certBytes).joinToString("") { "%02X".format(it) }
-    }.getOrDefault("UNKNOWN")
+            val sha256 = if (certBytes == null) {
+                "UNKNOWN"
+            } else {
+                MessageDigest.getInstance("SHA-256").digest(certBytes).joinToString("") { "%02X".format(it) }
+            }
+            sha256 to hasMultiple
+        }.getOrDefault("UNKNOWN" to false)
+        cachedSigningInfo = result
+        return result
+    }
 
-    private fun hasMultipleOrUnexpectedSigners(): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val info = appContext.packageManager.getPackageInfo(
-                appContext.packageName,
-                PackageManager.GET_SIGNING_CERTIFICATES
-            )
-            info.signingInfo?.hasMultipleSigners() == true
-        } else {
-            @Suppress("DEPRECATION")
-            val info = appContext.packageManager.getPackageInfo(
-                appContext.packageName,
-                PackageManager.GET_SIGNATURES
-            )
-            @Suppress("DEPRECATION")
-            (info.signatures?.size ?: 1) > 1
-        }
-    }.getOrDefault(false)
-
-    private fun readInstallerPackageName(): String = runCatching {
-        val pm = appContext.packageManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            pm.getInstallSourceInfo(appContext.packageName).installingPackageName.orEmpty()
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getInstallerPackageName(appContext.packageName).orEmpty()
-        }
-    }.getOrDefault("")
+    private fun readInstallerPackageName(): String {
+        cachedInstallerPkg?.let { return it }
+        val result = runCatching {
+            val pm = appContext.packageManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(appContext.packageName).installingPackageName.orEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(appContext.packageName).orEmpty()
+            }
+        }.getOrDefault("")
+        cachedInstallerPkg = result
+        return result
+    }
 
     private fun verifyBaseApkAndDexCrc(): Pair<Boolean, String> = runCatching {
         val sourceDir = appContext.applicationInfo.sourceDir
@@ -1052,8 +1166,8 @@ class IntegrityManager(
     }.getOrDefault(false to "ERROR")
 
     private fun detectSplitApkTampering(): Boolean = runCatching {
-        val baseDir = File(appContext.applicationInfo.sourceDir).parentFile?.canonicalPath ?: return@runCatching false
         val splits = appContext.applicationInfo.splitSourceDirs ?: return@runCatching false
+        val baseDir = File(appContext.applicationInfo.sourceDir).parentFile?.canonicalPath ?: return@runCatching false
         for (splitPath in splits) {
             val splitFile = File(splitPath)
             if (!splitFile.exists()) return@runCatching true
@@ -1063,34 +1177,48 @@ class IntegrityManager(
         false
     }.getOrDefault(false)
 
-    private fun detectManifestComponentOrPermissionTampering(): Boolean = runCatching {
-        val pm = appContext.packageManager
-        val info = pm.getPackageInfo(
-            appContext.packageName,
-            PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
-        )
-        val allowedActivities = setOf(
-            "com.example.MainActivity",
-            "com.example.tv.TvLauncherActivity",
-            "com.example.tv.TvCleanProgressActivity"
-        )
-        val activities = info.activities?.map { it.name }.orEmpty()
-        if (!activities.containsAll(allowedActivities)) return@runCatching true
-        false
-    }.getOrDefault(false)
+    private fun detectManifestComponentOrPermissionTampering(): Boolean {
+        cachedManifestTampered?.let { return it }
+        val result = runCatching {
+            val pm = appContext.packageManager
+            val info = pm.getPackageInfo(
+                appContext.packageName,
+                PackageManager.GET_ACTIVITIES or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS
+            )
+            val allowedActivities = setOf(
+                "com.example.MainActivity",
+                "com.example.tv.TvLauncherActivity",
+                "com.example.tv.TvCleanProgressActivity"
+            )
+            val activities = info.activities?.map { it.name }.orEmpty()
+            !activities.containsAll(allowedActivities)
+        }.getOrDefault(false)
+        cachedManifestTampered = result
+        return result
+    }
 
-    private fun readAppVersionCode(): Long = runCatching {
-        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else {
-            @Suppress("DEPRECATION")
-            info.versionCode.toLong()
-        }
-    }.getOrDefault(1L)
+    private fun readAppVersionCode(): Long {
+        cachedVersionCode?.let { return it }
+        val result = runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        }.getOrDefault(1L)
+        cachedVersionCode = result
+        return result
+    }
 
-    private fun verifyBrandingAndResourcesIntact(): Boolean = runCatching {
-        val appLabel = appContext.getString(R.string.app_name)
-        appLabel.isNotBlank()
-    }.getOrDefault(false)
+    private fun verifyBrandingAndResourcesIntact(): Boolean {
+        cachedResourcesIntact?.let { return it }
+        val result = runCatching {
+            val appLabel = appContext.getString(R.string.app_name)
+            appLabel.isNotBlank()
+        }.getOrDefault(false)
+        cachedResourcesIntact = result
+        return result
+    }
 
     private fun readProcTracerPid(): Int = runCatching {
         val statusPath = ObfuscatedStrings.dec(ObfuscatedStrings.PROC_SELF_STATUS)
@@ -1109,28 +1237,53 @@ class IntegrityManager(
         0
     }.getOrDefault(0)
 
-    private fun detectFridaArtifacts(): Pair<Boolean, String> = runCatching {
+    private fun readProcSelfMapsLines(): List<String> = runCatching {
+        val mapsFile = File(ObfuscatedStrings.dec(ObfuscatedStrings.PROC_SELF_MAPS))
+        if (!mapsFile.exists()) return@runCatching emptyList()
+        val lines = ArrayList<String>(512)
+        BufferedReader(FileReader(mapsFile)).use { reader ->
+            var line: String? = reader.readLine()
+            while (line != null) {
+                lines.add(line)
+                line = reader.readLine()
+            }
+        }
+        lines
+    }.getOrDefault(emptyList())
+
+    private fun collectActiveThreadNames(): List<String> = runCatching {
+        var rootGroup: ThreadGroup? = Thread.currentThread().threadGroup
+        while (rootGroup?.parent != null) {
+            rootGroup = rootGroup.parent
+        }
+        if (rootGroup == null) return@runCatching emptyList()
+        val estimate = (rootGroup.activeCount() * 2).coerceAtLeast(32)
+        val threads = arrayOfNulls<Thread>(estimate)
+        val count = rootGroup.enumerate(threads, true)
+        val names = ArrayList<String>(count)
+        for (i in 0 until count) {
+            val t = threads[i] ?: continue
+            names.add(t.name.lowercase())
+        }
+        names
+    }.getOrDefault(emptyList())
+
+    private fun detectFridaArtifacts(
+        procMapsLines: List<String>,
+        threadNames: List<String>
+    ): Pair<Boolean, String> = runCatching {
         val fridaToken = ObfuscatedStrings.dec(ObfuscatedStrings.FRIDA)
         val gumToken = ObfuscatedStrings.dec(ObfuscatedStrings.GUM_JS_LOOP)
-        val mapsPath = ObfuscatedStrings.dec(ObfuscatedStrings.PROC_SELF_MAPS)
 
-        // 1. Check /proc/self/maps for frida-agent / frida-gadget / libfrida
-        val mapsFile = File(mapsPath)
-        if (mapsFile.exists()) {
-            BufferedReader(FileReader(mapsFile)).use { reader ->
-                var line: String? = reader.readLine()
-                while (line != null) {
-                    val lower = line.lowercase()
-                    if (lower.contains(fridaToken) || lower.contains("gadget")) {
-                        return@runCatching true to "Frida library mapped in /proc/self/maps"
-                    }
-                    line = reader.readLine()
-                }
+        // 1. Check cached /proc/self/maps lines for frida-agent / frida-gadget / libfrida
+        for (line in procMapsLines) {
+            val lower = line.lowercase()
+            if (lower.contains(fridaToken) || lower.contains("gadget")) {
+                return@runCatching true to "Frida library mapped in /proc/self/maps"
             }
         }
 
-        // 2. Check active threads for gum-js-loop / pool-frida
-        val threadNames = Thread.getAllStackTraces().keys.map { it.name.lowercase() }
+        // 2. Check enumerated active threads for gum-js-loop / pool-frida (zero stop-the-world stack capture)
         if (threadNames.any { it.contains(gumToken) || it.contains(fridaToken) }) {
             return@runCatching true to "Frida gum-js-loop thread active"
         }
@@ -1142,13 +1295,18 @@ class IntegrityManager(
             }
         }
 
-        // 4. Quick non-blocking probe on default Frida server port 27042
-        val portOpen = runCatching {
-            Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", 27042), 25)
-                true
-            }
-        }.getOrDefault(false)
+        // 4. Quick localhost probe on default Frida server port 27042 (never execute on Main Thread)
+        val isMainThread = Looper.myLooper() == Looper.getMainLooper()
+        val portOpen = if (!isMainThread) {
+            runCatching {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", 27042), 25)
+                    true
+                }
+            }.getOrDefault(false)
+        } else {
+            false
+        }
         if (portOpen) {
             return@runCatching true to "Frida default TCP port 27042 open on localhost"
         }
@@ -1156,7 +1314,7 @@ class IntegrityManager(
         false to "No Frida server, gadget, port 27042, or gum-js-loop threads"
     }.getOrDefault(false to "Frida scan clean")
 
-    private fun detectXposedAndHookFrameworks(): Pair<Boolean, String> = runCatching {
+    private fun detectXposedAndHookFrameworks(procMapsLines: List<String>): Pair<Boolean, String> = runCatching {
         val xposedToken = ObfuscatedStrings.dec(ObfuscatedStrings.XPOSED)
         val lsposedToken = ObfuscatedStrings.dec(ObfuscatedStrings.LSPOSED)
         val edxposedToken = ObfuscatedStrings.dec(ObfuscatedStrings.EDXPOSED)
@@ -1182,36 +1340,23 @@ class IntegrityManager(
             }
         }
 
-        // 3. Inspect /proc/self/maps for xposed / lsposed / substrate shared objects
-        val mapsFile = File(ObfuscatedStrings.dec(ObfuscatedStrings.PROC_SELF_MAPS))
-        if (mapsFile.exists()) {
-            BufferedReader(FileReader(mapsFile)).use { reader ->
-                var line: String? = reader.readLine()
-                while (line != null) {
-                    val l = line.lowercase()
-                    if (l.contains("xposed") || l.contains("lsposed") || l.contains("libsubstrate")) {
-                        return@runCatching true to "Hook module mapped in /proc/self/maps"
-                    }
-                    line = reader.readLine()
-                }
+        // 3. Inspect cached /proc/self/maps lines for xposed / lsposed / substrate shared objects
+        for (line in procMapsLines) {
+            val l = line.lowercase()
+            if (l.contains("xposed") || l.contains("lsposed") || l.contains("libsubstrate")) {
+                return@runCatching true to "Hook module mapped in /proc/self/maps"
             }
         }
 
         false to "No Xposed, LSPosed, EdXposed, or Cydia Substrate hooks"
     }.getOrDefault(false to "Hook scan clean")
 
-    private fun detectUnauthorizedInjectedLibraries(): Boolean = runCatching {
-        val mapsFile = File(ObfuscatedStrings.dec(ObfuscatedStrings.PROC_SELF_MAPS))
-        if (!mapsFile.exists()) return@runCatching false
-        BufferedReader(FileReader(mapsFile)).use { reader ->
-            var line: String? = reader.readLine()
-            while (line != null) {
-                if (line.contains(".so")) {
-                    if (line.contains("/data/local/tmp/") || line.contains("/sdcard/")) {
-                        return@runCatching true
-                    }
+    private fun detectUnauthorizedInjectedLibraries(procMapsLines: List<String>): Boolean = runCatching {
+        for (line in procMapsLines) {
+            if (line.contains(".so")) {
+                if (line.contains("/data/local/tmp/") || line.contains("/sdcard/")) {
+                    return@runCatching true
                 }
-                line = reader.readLine()
             }
         }
         false
@@ -1248,9 +1393,8 @@ class IntegrityManager(
         }
     }.getOrDefault(emptyList())
 
-    private fun detectSuspiciousJdwpOrAgentThreads(): Boolean = runCatching {
-        val names = Thread.getAllStackTraces().keys.map { it.name.lowercase() }
-        names.any { it.contains("frida") || it.contains("gum-js") || it.contains("xposed") }
+    private fun detectSuspiciousJdwpOrAgentThreads(threadNames: List<String>): Boolean = runCatching {
+        threadNames.any { it.contains("frida") || it.contains("gum-js") || it.contains("xposed") }
     }.getOrDefault(false)
 
     private fun detectRootIndicators(): Pair<Boolean, String> = runCatching {
@@ -1342,10 +1486,15 @@ class IntegrityManager(
         Settings.Global.getInt(appContext.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }.getOrDefault(false)
 
-    private fun readHardwareSensorCount(): Int = runCatching {
-        val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        sm?.getSensorList(Sensor.TYPE_ALL)?.size ?: 0
-    }.getOrDefault(0)
+    private fun readHardwareSensorCount(): Int {
+        cachedSensorCount?.let { return it }
+        val result = runCatching {
+            val sm = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            sm?.getSensorList(Sensor.TYPE_ALL)?.size ?: 0
+        }.getOrDefault(0)
+        cachedSensorCount = result
+        return result
+    }
 
     fun detectProxyOrVpnActive(): Boolean = runCatching {
         val proxyHost = System.getProperty("http.proxyHost")

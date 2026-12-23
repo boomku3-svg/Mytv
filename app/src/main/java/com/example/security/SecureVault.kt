@@ -39,6 +39,9 @@ class SecureVault(context: Context) {
     @Volatile
     private var cachedDeviceId: String? = null
 
+    @Volatile
+    private var cachedTermsAccepted: Boolean? = null
+
     companion object {
         const val VAULT_PREFS_NAME = "mytv_secure_vault"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -57,6 +60,7 @@ class SecureVault(context: Context) {
 
     fun wipeInMemoryCacheOnTamper() {
         cachedDeviceId = null
+        cachedTermsAccepted = null
     }
 
     /**
@@ -97,6 +101,19 @@ class SecureVault(context: Context) {
         sha256Hex("MYTV_TERMS_ACCEPTED_V1|$deviceId|${appContext.packageName}")
 
     /**
+     * Fast non-blocking check for initial UI composition on the main thread.
+     * Compares only the in-memory cache or device-bound SHA-256 digest without invoking
+     * AndroidKeyStore binder IPC; full AES-256-GCM verification runs immediately on Dispatchers.IO.
+     */
+    fun hasAcceptedTermsFastCheck(): Boolean {
+        cachedTermsAccepted?.let { return it }
+        val deviceId = getOrCreateHardwareBoundDeviceId()
+        val expectedDigest = buildDeviceBoundTermsDigest(deviceId)
+        val storedDigest = prefs.getString(KEY_TERMS_CONSENT_DIGEST, null)
+        return storedDigest != null && storedDigest == expectedDigest
+    }
+
+    /**
      * Requirement #1, #79, #84, #85:
      * Reads whether the user has explicitly accepted the Terms & Conditions for the current Device ID.
      * Checks both the Keystore AES-256-GCM envelope and the synchronous device-bound SHA-256 commit digest
@@ -120,10 +137,13 @@ class SecureVault(context: Context) {
                 if (storedDigest != expectedDigest) {
                     prefs.edit().putString(KEY_TERMS_CONSENT_DIGEST, expectedDigest).commit()
                 }
+                cachedTermsAccepted = true
                 return true
             }
         }
-        return storedDigest != null && storedDigest == expectedDigest
+        val acceptedByDigest = storedDigest != null && storedDigest == expectedDigest
+        cachedTermsAccepted = acceptedByDigest
+        return acceptedByDigest
     }
 
     /**
@@ -132,6 +152,7 @@ class SecureVault(context: Context) {
      */
     fun saveTermsAcceptance(accepted: Boolean, termsVersion: String = "2026.12") {
         if (!accepted) {
+            cachedTermsAccepted = false
             prefs.edit()
                 .remove(KEY_TERMS_CONSENT)
                 .remove(KEY_TERMS_CONSENT_DIGEST)
@@ -141,6 +162,7 @@ class SecureVault(context: Context) {
         val deviceId = getOrCreateHardwareBoundDeviceId()
         val digest = buildDeviceBoundTermsDigest(deviceId)
         prefs.edit().putString(KEY_TERMS_CONSENT_DIGEST, digest).commit()
+        cachedTermsAccepted = true
 
         val payload = JSONObject().apply {
             put("accepted", true)

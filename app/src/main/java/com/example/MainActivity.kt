@@ -94,8 +94,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.data.model.SurfaceMode
-import com.example.security.IntegrityManager
-import com.example.security.SecureVault
+import com.example.security.SecurityRuntime
 import com.example.tv.TvLauncherActivity
 import com.example.ui.components.AllCleanProgressDialog
 import com.example.ui.components.FloatingPillBottomNav
@@ -135,15 +134,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // Requirement #14, #15, #31, #52, #53, #54, #64, #65:
-        // Execute the 108-Layer Startup Security Gate BEFORE UI rendering.
-        // Immediately wipes memory and terminates the process if critical tampering/hooking/cloning is detected.
-        val startupVault = SecureVault(applicationContext)
-        val startupGuard = IntegrityManager(applicationContext, startupVault)
+        // Enforce FLAG_SECURE and sub-millisecond package/debugger/intent gate before frame 1,
+        // then run the full 108-layer integrity gate immediately on Dispatchers.IO without stalling
+        // ViewRootImpl's initial SurfaceSyncGroup transaction.
+        val startupGuard = SecurityRuntime.integrityManager(applicationContext)
         startupGuard.applyWindowFlagSecure(this, enabled = true)
-        startupGuard.enforceStartupGateOrTerminate()
-        if (!startupGuard.isIncomingIntentSafe(intent)) {
-            startupGuard.zeroizeAndTerminateHard()
-        }
+        startupGuard.performFastPreFrameGateOrTerminate(intent)
+        startupGuard.enforceStartupGateAsync()
 
         // REQUIRED: Initialize Firebase App Check BEFORE setContent, ViewModels, or Firebase calls
         configureAppCheck(this, intent)
@@ -168,19 +165,23 @@ class MainActivity : ComponentActivity() {
             }
 
             val useLightBars = themeConfig.surfaceMode == SurfaceMode.DAYLIGHT
+            var lastAppliedLightBars by remember { mutableStateOf(false) }
             LaunchedEffect(useLightBars) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (useLightBars) {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (useLightBars) {
-                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    }
-                )
+                if (useLightBars != lastAppliedLightBars) {
+                    lastAppliedLightBars = useLightBars
+                    enableEdgeToEdge(
+                        statusBarStyle = if (useLightBars) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (useLightBars) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        }
+                    )
+                }
             }
 
             val strings = remember(themeConfig.appLanguage) {

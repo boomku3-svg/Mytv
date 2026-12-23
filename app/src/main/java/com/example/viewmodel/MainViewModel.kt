@@ -72,10 +72,9 @@ import com.example.profiles.export.TvProfileExportService
 import com.example.remote.input.TvRemoteInputService
 import com.example.security.DeviceSubscriptionUiState
 import com.example.security.EntitlementStatus
-import com.example.security.IntegrityManager
 import com.example.security.PlayStoreUpdateInfo
-import com.example.security.SecureVault
 import com.example.security.SecurityAuditReport
+import com.example.security.SecurityRuntime
 import com.example.security.SubscriptionPlanOption
 import com.example.security.SubscriptionRepository
 import com.example.security.UpdateNotifier
@@ -115,8 +114,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val preferencesRepository = PreferencesRepository(application)
 
     // 108-Layer Security Guard, Keystore AES-256-GCM Vault, No-Login Device ID Subscription & Play Store Update Notifier
-    val secureVault = SecureVault(application)
-    val integrityManager = IntegrityManager(application, secureVault)
+    val secureVault = SecurityRuntime.secureVault(application)
+    val integrityManager = SecurityRuntime.integrityManager(application)
     private val subscriptionRepository = SubscriptionRepository(secureVault, integrityManager)
     val updateNotifier = UpdateNotifier(application, secureVault)
 
@@ -176,7 +175,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val pendingRestoreTasks: StateFlow<List<PendingRestoreTaskEntity>> = tvRepository.pendingRestoreTasks
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val initialTermsAccepted = secureVault.hasAcceptedTermsForDevice()
+    private val initialTermsAccepted = secureVault.hasAcceptedTermsFastCheck()
 
     private val _subscriptionState = MutableStateFlow(
         DeviceSubscriptionUiState(
@@ -189,7 +188,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val subscriptionState: StateFlow<DeviceSubscriptionUiState> = _subscriptionState.asStateFlow()
 
     private val _securityAuditReport = MutableStateFlow(
-        integrityManager.getLatestReport()
+        integrityManager.getCachedOrInitialReport()
     )
     val securityAuditReport: StateFlow<SecurityAuditReport> = _securityAuditReport.asStateFlow()
 
@@ -367,13 +366,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun acceptTermsAndContinue() {
-        if (!integrityManager.verifyBeforeSensitiveOrPremiumAction()) return
-        secureVault.saveTermsAcceptance(accepted = true)
-        _subscriptionState.update {
-            it.copy(
-                hasAcceptedTerms = true,
-                showTermsPopupOnOpen = false
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!integrityManager.verifyBeforeSensitiveOrPremiumAction()) return@launch
+            secureVault.saveTermsAcceptance(accepted = true)
+            _subscriptionState.update {
+                it.copy(
+                    hasAcceptedTerms = true,
+                    showTermsPopupOnOpen = false
+                )
+            }
         }
     }
 
@@ -384,7 +385,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reRun108SecurityAudit() {
         viewModelScope.launch(Dispatchers.IO) {
-            val report = integrityManager.enforceStartupGateOrTerminate()
+            val report = integrityManager.enforceStartupGateOrTerminate(forceRefresh = true)
             _securityAuditReport.value = report
             showBanner("108-Layer Integrity Scan Verified (${report.totalChecksRun}/108 layers active • 0 violations)")
         }

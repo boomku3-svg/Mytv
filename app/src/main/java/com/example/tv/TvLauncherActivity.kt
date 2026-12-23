@@ -143,8 +143,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
-import com.example.security.IntegrityManager
-import com.example.security.SecureVault
+import com.example.security.SecurityRuntime
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -157,12 +156,9 @@ class TvLauncherActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val tvVault = SecureVault(applicationContext)
-        val tvGuard = IntegrityManager(applicationContext, tvVault)
-        tvGuard.enforceStartupGateOrTerminate()
-        if (!tvGuard.isIncomingIntentSafe(intent)) {
-            tvGuard.zeroizeAndTerminateHard()
-        }
+        val tvGuard = SecurityRuntime.integrityManager(applicationContext)
+        tvGuard.performFastPreFrameGateOrTerminate(intent)
+        tvGuard.enforceStartupGateAsync()
         enableEdgeToEdge()
         preferencesRepository = PreferencesRepository(applicationContext)
         applyIntentLookExtra(intent)
